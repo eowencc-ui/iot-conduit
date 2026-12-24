@@ -1,0 +1,229 @@
+# IoT-Hub v2.2.1 Core & Multi-Profile Compose Stack (Product-Level Local PG + 3-Mode Storage-as-a-Sink)
+# Default 2-container stack:
+#   - iot-hub (iot-hub:v2.2.1): 17-protocol gateway, bounded shadow+trace, product-level local PG checkbox + 9 external Outbox targets
+#   - postgres (postgres:16.8-alpine): lightweight metadata, Device Shadow, self-cleaning Outbox, per-product local PG wide tables
+# Optional profiles: timescaledb, mysql-full, influx-opt
+
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    container_name: ${PG_CONTAINER:-iot-hub-postgres}
+    restart: unless-stopped
+    ports:
+      - "${PG_BIND:-127.0.0.1:5432}:5432"
+    environment:
+      POSTGRES_DB: ${PG_DB:-iot_hub}
+      POSTGRES_USER: ${PG_USER:-iothub}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
+      TZ: Asia/Shanghai
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    mem_limit: ${PG_MEM_LIMIT:-2560m}
+    shm_size: ${PG_SHM_SIZE:-256m}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=${PG_SHARED_BUFFERS:-768MB}"
+      - "-c"
+      - "work_mem=${PG_WORK_MEM:-16MB}"
+      - "-c"
+      - "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-2GB}"
+      - "-c"
+      - "max_wal_size=${PG_MAX_WAL_SIZE:-2GB}"
+      - "-c"
+      - "max_connections=${PG_MAX_CONNECTIONS:-100}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-iothub} -d ${PG_DB:-iot_hub}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - backend-db-net
+
+  iot-hub:
+    image: iot-hub:v2.2.1
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        GOPROXY: https://goproxy.cn,direct
+        GOSUMDB: sum.golang.google.cn
+        APP_VERSION: ${APP_VERSION:-v2.2.1}
+        GIT_COMMIT: ${GIT_COMMIT:-dev}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
+    container_name: ${IOT_HUB_CONTAINER:-iot-hub}
+    restart: unless-stopped
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      IOT_BUSINESS_ACK_ENABLED: ${IOT_BUSINESS_ACK_ENABLED:-false}
+      IOT_BUSINESS_ACK_PRODUCTS: ${IOT_BUSINESS_ACK_PRODUCTS:-}
+      IOT_BUSINESS_ACK_BATCH_WINDOW: ${IOT_BUSINESS_ACK_BATCH_WINDOW:-50ms}
+      IOT_BUSINESS_ACK_MAX_BATCH: ${IOT_BUSINESS_ACK_MAX_BATCH:-100}
+      IOT_BUSINESS_ACK_QOS: ${IOT_BUSINESS_ACK_QOS:-0}
+      GOMEMLIMIT: ${IOT_HUB_GOMEMLIMIT:-1700MiB}
+    ports:
+      - "${MQTT_PORT_BIND:-1883}:1883"
+      - "${MQTTS_PORT_BIND:-8883}:8883"
+      - "${MQTTWS_PORT_BIND:-8083}:8083"
+      - "${ADMIN_PORT_BIND:-8088}:8088"
+      - "${HTTP_PORT_BIND:-8090}:8090"
+      - "${HTTPS_PORT_BIND:-8443}:8443"
+      - "${TCP_PORT_BIND:-9001}:9001"
+      - "${UDP_PORT_BIND:-9002}:9002/udp"
+      - "${JT808_PORT_BIND:-6207}:6207"
+      - "${NTRIP_PORT_BIND:-2101}:2101"
+    volumes:
+      - ./certs:/app/certs:ro
+      - hub_spool:/app/spool
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: ${IOT_HUB_MEM_LIMIT:-2g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "/app/iot-hub", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - default
+      - backend-db-net
+
+  # ---- Optional Profiles (v2.2-phase2, disabled by default) ----
+
+  # TimescaleDB 2.18+ Hypertable Profile (NOTE: TimescaleDB TSL compression/retention is for private self-hosted deployments only)
+  timescaledb:
+    image: timescale/timescaledb:2.18.2-pg16
+    container_name: ${TSDB_CONTAINER:-iot-hub-timescaledb}
+    profiles: ["timescaledb"]
+    restart: unless-stopped
+    ports:
+      - "${TSDB_BIND:-127.0.0.1:5433}:5432"
+    environment:
+      POSTGRES_DB: ${PG_DB:-iot_hub}
+      POSTGRES_USER: ${PG_USER:-iothub}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
+      TZ: Asia/Shanghai
+    volumes:
+      - tsdb_data:/var/lib/postgresql/data
+    mem_limit: ${TSDB_MEM_LIMIT:-2560m}
+    shm_size: ${TSDB_SHM_SIZE:-${PG_SHM_SIZE:-256m}}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=${TSDB_SHARED_BUFFERS:-${PG_SHARED_BUFFERS:-768MB}}"
+      - "-c"
+      - "work_mem=${TSDB_WORK_MEM:-${PG_WORK_MEM:-16MB}}"
+      - "-c"
+      - "effective_cache_size=${TSDB_EFFECTIVE_CACHE_SIZE:-${PG_EFFECTIVE_CACHE_SIZE:-2GB}}"
+      - "-c"
+      - "max_wal_size=${TSDB_MAX_WAL_SIZE:-${PG_MAX_WAL_SIZE:-2GB}}"
+      - "-c"
+      - "max_connections=${TSDB_MAX_CONNECTIONS:-${PG_MAX_CONNECTIONS:-100}}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-iothub} -d ${PG_DB:-iot_hub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - backend-db-net
+
+  mysql-full:
+    image: mysql:8.0.41
+    container_name: iot-hub-mysql-full
+    profiles: ["mysql-full"]
+    restart: unless-stopped
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_unicode_ci"
+      - "--default-time-zone=+08:00"
+    ports:
+      - "${MYSQL_BIND:-127.0.0.1:3306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_mysql_root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-iot_data}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql_data:/var/lib/mysql
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - default
+
+  influxdb:
+    image: influxdb:2.7.11-alpine
+    container_name: iot-hub-influxdb
+    profiles: ["influx-opt"]
+    restart: unless-stopped
+    ports:
+      - "${INFLUX_BIND:-127.0.0.1:8086}:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USER:-admin}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:-change_me_influx_password}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-iothub}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-iot_normal}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:-change_me_influx_token}
+      TZ: Asia/Shanghai
+    volumes:
+      - influx_data:/var/lib/influxdb2
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - default
+
+volumes:
+  pg_data:
+  tsdb_data:
+  hub_spool:
+  mysql_data:
+  influx_data:
+
+networks:
+  default:
+    name: ${IOT_HUB_NET:-iot-hub-net}
+  backend-db-net:
+    name: ${IOT_HUB_DB_NET:-iot-hub-db-net}
+    driver: bridge

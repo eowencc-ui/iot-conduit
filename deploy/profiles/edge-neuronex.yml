@@ -1,0 +1,28 @@
+# Optional L3 Edge Industrial Polling Companion (OPC UA / Modbus / DL/T 645 -> MQTT)
+# Usage:
+#   docker compose -f ../docker-compose.yml -f edge-neuronex.yml up -d
+
+services:
+  neuronex:
+    image: emqx/neuronex:3.5.1
+    container_name: iot-edge-neuronex
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:8085"
+    environment:
+      TZ: Asia/Shanghai
+      NEURONEX_MQTT_HOST: ${EDGE_MQTT_HOST:-iot-hub}
+      NEURONEX_MQTT_PORT: ${EDGE_MQTT_PORT:-1883}
+      NEURONEX_DEVICE_ID: ${EDGE_DEVICE_ID:-edge-gw-001}
+      NEURONEX_DEVICE_SECRET: ${EDGE_DEVICE_SECRET:-}
+    volumes:
+      - neuronex_data:/opt/neuronex/data
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+volumes:
+  neuronex_data:

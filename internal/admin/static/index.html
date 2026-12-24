@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Conduit</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232563EB'/%3E%3Cpolyline points='21 12 17 12 14.5 19 9.5 5 7 12 3 12' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <!-- ==================== Login View ==================== -->
+  <div id="loginView" class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">IoT Conduit</div>
+          <div class="brand-sub">Minimalist Ops Console · Offline Intranet Ready · Decoupled Streaming</div>
+        </div>
+      </div>
+
+      <form id="loginForm" class="login-form">
+        <div class="form-group">
+          <label for="loginUsername">Admin Username</label>
+          <input id="loginUsername" name="username" type="text" value="admin" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Password or API Token</label>
+          <input id="loginPassword" name="password" type="password" placeholder="Enter admin password" autocomplete="current-password" required />
+        </div>
+        <div id="loginError" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block btn-lg" id="loginSubmitBtn">Sign In</button>
+      </form>
+
+      <div class="login-arch-grid">
+        <span class="pill">Decoupled Routing · On-Demand Storage</span>
+        <span class="pill">Device Shadow &amp; Last 20 Traces</span>
+        <span class="pill">Local PG Wide Table + 9 External Sinks</span>
+        <span class="pill">X25519MLKEM768 TLS</span>
+      </div>
+      <div class="login-foot">
+        <span>REQ-01 Minimal Boundary: Device Ingestion, Shadow Trace, Forwarding &amp; Outbox Troubleshooting</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Main Console View ==================== -->
+  <div id="appView" class="app-root hidden">
+    <!-- Top 56px navigation bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark sm">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <span class="topbar-brand-name">IoT Conduit</span>
+        <span class="version-badge" id="sidebarVersion">v2.2.1</span>
+        <span class="topbar-divider"></span>
+        <span class="topbar-mode" id="topbarMeta">MQTT: embedded · Per-product local PG storage &amp; external forwarding</span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="health-pill" id="healthIndicator">
+          <i class="dot ok"></i>
+          <span>Healthy</span>
+        </span>
+        <label class="toggle-label">
+          <input type="checkbox" id="autoRefreshToggle" checked />
+          <span>5s Auto-Refresh</span>
+        </label>
+        <button class="btn btn-secondary btn-sm" id="refreshBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <span>Refresh</span>
+        </button>
+        <span class="user-chip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span>admin</span>
+        </span>
+        <button class="btn btn-ghost btn-sm" id="logoutBtn">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- Left 216px light sidebar menu -->
+      <aside class="sidebar">
+        <nav class="side-nav" role="tablist" aria-label="Console Navigation">
+          <div class="side-nav-group">Monitoring</div>
+          <button class="side-nav-item active" data-tab="overview" role="tab" aria-selected="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Overview</span>
+          </button>
+
+          <div class="side-nav-group">Asset Ingestion</div>
+          <button class="side-nav-item" data-tab="products" role="tab" aria-selected="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span>Products</span>
+          </button>
+          <button class="side-nav-item" data-tab="devices" role="tab" aria-selected="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+            <span>Devices</span>
+          </button>
+
+          <div class="side-nav-group">Routing &amp; Ops</div>
+          <button class="side-nav-item" data-tab="forwarding" role="tab" aria-selected="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Forwarding</span>
+          </button>
+          <button class="side-nav-item" data-tab="ops" role="tab" aria-selected="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Operations</span>
+          </button>
+        </nav>
+      </aside>
+
+      <!-- Right workspace -->
+      <main class="workspace">
+        <div class="page-head">
+          <h1 class="page-title" id="pageTitle">Overview &amp; Link Monitoring</h1>
+          <p class="page-sub" id="pageSub">Gateway ingestion -&gt; Local PG direct storage + External Forwarding (Outbox) end-to-end status and security posture</p>
+        </div>
+
+        <!-- ==================== TAB 1: Overview ==================== -->
+        <section id="tab-overview" class="tab-panel active">
+          <!-- Unrouted active devices alert banner (shown only when unrouted_devices_count > 0) -->
+          <div id="unroutedAlertBanner" class="alert-banner warn hidden">
+            <div class="alert-banner-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span id="unroutedAlertText">There are currently 0 active devices without local PG storage enabled and without matching external forwarding rules: device shadows and the last 20 traces are updated, but history is not persisted.</span>
+            </div>
+            <div class="alert-banner-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="unroutedProductsBtn">Enable Local PG in Products</button>
+              <button type="button" class="btn btn-warn btn-sm" id="unroutedConfigBtn">Configure Forwarding -&gt;</button>
+            </div>
+          </div>
+
+          <!-- 4-step quick onboarding bar -->
+          <div class="card guide-banner">
+            <div class="guide-banner-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+              <span>Quick Start Guide</span>
+            </div>
+            <div class="guide-steps">
+              <button class="guide-step" data-step="product">
+                <span class="step-num">1</span>
+                <span><strong>Create Product</strong><small>Pick protocol, optionally enable Local PG</small></span>
+              </button>
+              <span class="step-sep">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+              </span>
+              <button class="guide-step" data-step="device">
+                <span class="step-num">2</span>
+                <span><strong>Register Device</strong><small>Get per-device secret / claim token</small></span>
+              </button>
+              <span class="step-sep">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+              </span>
+              <button class="guide-step" data-step="simulate">
+                <span class="step-num">3</span>
+                <span><strong>Simulate &amp; Trace</strong><small>Verify shadow, last 20 traces &amp; storage</small></span>
+              </button>
+              <span class="step-sep">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+              </span>
+              <button class="guide-step" data-step="forward">
+                <span class="step-num">4</span>
+                <span><strong>External Forwarding (Optional)</strong><small>Push to external DB / MQ / Webhook</small></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tri-state primary cards (Gateway -> Local PG Direct + External Outbox) -->
+          <div class="tri-state-grid">
+            <div class="stat-card blue">
+              <div class="stat-head">
+                <div class="stat-label">1. Gateway Received (GatewayReceived)</div>
+                <span class="stat-icon blue">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                </span>
+              </div>
+              <div class="stat-value" id="statGatewayReceived">0</div>
+              <div class="stat-sub">
+                <span>Shadow-only (Mode 0): <strong id="statUnroutedEvents">0</strong></span>
+                <span>Rejected / Backpressure: <strong id="statRejectedTotal">0</strong></span>
+              </div>
+            </div>
+            <div class="tri-arrow" title="Routed per product to local PG storage and/or external forwarding">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </div>
+            <div class="stat-card ok">
+              <div class="stat-head">
+                <div class="stat-label">2. Local PG Direct Storage (Mode 1/3)</div>
+                <span class="stat-icon ok">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                </span>
+              </div>
+              <div class="stat-value" id="statPrimaryPersisted">0</div>
+              <div class="stat-sub">
+                <span>Enabled Products: <strong id="statLocalPgProducts">0 / 0</strong></span>
+                <span>Dedup Skipped: <strong id="statDedupSkipped">0</strong></span>
+              </div>
+            </div>
+            <div class="tri-arrow tri-plus" title="Dual parallel outputs: supports enabling local PG and external forwarding together (Mode 3)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </div>
+            <div class="stat-card indigo">
+              <div class="stat-head">
+                <div class="stat-label">3. External Forwarding Delivered (Outbox)</div>
+                <span class="stat-icon indigo">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </span>
+              </div>
+              <div class="stat-value" id="statOutboxDelivered">0</div>
+              <div class="stat-sub">
+                <span>Pending / Retry: <strong id="statOutboxPending">0</strong></span>
+                <span>Buffered: <strong id="statOutboxBuffered">0</strong></span>
+                <span class="text-err">Failed: <strong id="statOutboxDead">0</strong></span>
+                <span>Cleaned: <strong id="statOutboxCleaned">0</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>Pipeline Latency &amp; Asset Scale</h3>
+                <div class="actions-row">
+                  <span class="badge neutral hidden" id="overviewInstanceHint"></span>
+                  <span class="badge info" id="overviewModeBadge">Flexible Per-Product Routing</span>
+                </div>
+              </div>
+              <div class="kpi-grid-4">
+                <div class="kpi-item">
+                  <div class="kpi-label">P95 Latency</div>
+                  <div class="kpi-val" id="statP95">0 ms</div>
+                </div>
+                <div class="kpi-item">
+                  <div class="kpi-label">P99 Latency</div>
+                  <div class="kpi-val" id="statP99">0 ms</div>
+                </div>
+                <div class="kpi-item">
+                  <div class="kpi-label">Defined Products</div>
+                  <div class="kpi-val" id="statProductsCount">0</div>
+                </div>
+                <div class="kpi-item">
+                  <div class="kpi-label">Devices Total / Online</div>
+                  <div class="kpi-val" id="statDevicesCount">0 / 0</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Security Blocks &amp; Probe Defense</h3>
+                <span class="badge warn">REQ-08 Active Defense</span>
+              </div>
+              <div class="kpi-grid-3">
+                <div class="kpi-item">
+                  <div class="kpi-label">Auth Denied (AuthDenied)</div>
+                  <div class="kpi-val text-warn" id="statAuthDenied">0</div>
+                </div>
+                <div class="kpi-item">
+                  <div class="kpi-label">Topic ACL Denied (ACLDenied)</div>
+                  <div class="kpi-val text-err" id="statACLDenied">0</div>
+                </div>
+                <div class="kpi-item">
+                  <div class="kpi-label">Scanner Dropped (Scanner)</div>
+                  <div class="kpi-val text-purple" id="statScannerDropped">0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>TLS 1.3 &amp; Hybrid Post-Quantum Key Exchange</h3>
+                <button class="btn btn-secondary btn-sm" id="reloadTlsBtn">Reload TLS Cert</button>
+              </div>
+              <div class="kv-list" id="tlsInfoList">
+                <div class="kv-row"><span>Certificate Subject</span><strong id="tlsSubject">-</strong></div>
+                <div class="kv-row"><span>SHA-256 Fingerprint</span><code id="tlsFingerprint">-</code></div>
+                <div class="kv-row"><span>Valid Until</span><strong id="tlsNotAfter">-</strong></div>
+                <div class="kv-row"><span>PQC Suite (X25519MLKEM768)</span><span id="tlsPqcStatus">-</span></div>
+                <div class="kv-row"><span>Fallback (Legacy Firmware)</span><span id="tlsFallback">-</span></div>
+                <div class="kv-row"><span>Observed PQC Handshakes</span><strong id="tlsPqcHandshakes">0</strong></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Outbox Queue Summary by Sink</h3>
+                <button class="btn btn-secondary btn-sm" onclick="window.switchTab('forwarding')">Open Forwarding -&gt;</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Target ID / Type</th>
+                      <th>Pending</th>
+                      <th>Retrying</th>
+                      <th>Delivered</th>
+                      <th>Failed</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overviewSinkStatsBody">
+                    <tr><td colspan="5" class="empty-cell">No external forwarding targets configured (products with local PG enabled write directly without going through Outbox).</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Phase 2: TimescaleDB and multi-instance cluster status summary (auto-hidden when backend omits fields) -->
+          <div class="grid-2 hidden" id="phase2StatusGrid">
+            <div class="card hidden" id="timescaleStatusCard">
+              <div class="card-header">
+                <h3>TimescaleDB Engine &amp; Columnar Compression</h3>
+                <span class="badge neutral" id="tsStatusBadge">-</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span>Mode / Extension Version</span><strong id="tsModeVersion">-</strong></div>
+                <div class="kv-row"><span>Chunk / Compression Policy</span><span id="tsPolicy">-</span></div>
+                <div class="kv-row"><span>Data Retention</span><span id="tsRetention">-</span></div>
+                <div class="kv-row"><span>Hypertables / Compressed Chunks</span><strong id="tsCounts">0 hypertables · 0 compressed chunks</strong></div>
+              </div>
+              <div id="tsLicenseNotice" class="phase2-license-note hidden"></div>
+            </div>
+
+            <div class="card hidden" id="clusterStatusCard">
+              <div class="card-header">
+                <h3>Multi-Instance Cluster Sync &amp; Broker Mode</h3>
+                <span class="badge neutral" id="clusterStatusBadge">-</span>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span>Instance ID</span><code id="clusterInstanceId">-</code></div>
+                <div class="kv-row"><span>MQTT Broker Mode</span><span id="clusterMqttMode">-</span></div>
+                <div class="kv-row"><span>PG LISTEN/NOTIFY Sync</span><span id="clusterSyncStats">-</span></div>
+                <div class="kv-row"><span>Latest Sync Event</span><span id="clusterLastEvent">-</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: Products ==================== -->
+        <section id="tab-products" class="tab-panel">
+          <div class="toolbar-between" style="margin-bottom:14px;">
+            <span class="badge neutral" id="productsLocalPgBadge">Local PG Enabled: 0/0 products · External Forwarding Covered: 0</span>
+            <div class="actions-row">
+              <button class="btn btn-danger btn-sm" id="batchDeleteProductsBtn" disabled>Batch Delete</button>
+              <button class="btn btn-primary" id="newProductBtn">+ New Product</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:32px;"><input type="checkbox" id="productSelectAll" /></th>
+                    <th style="min-width:200px;">Product Name / ID</th>
+                    <th style="min-width:130px;">Protocol</th>
+                    <th style="min-width:185px;">Storage &amp; Routing Mode</th>
+                    <th style="width:72px;">Devices</th>
+                    <th style="width:292px;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="productsTableBody">
+                  <tr><td colspan="6" class="empty-cell">Loading...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 3: Devices (Sub-tabs: Device List | Claim Tokens) ==================== -->
+        <section id="tab-devices" class="tab-panel">
+          <div class="subtab-bar">
+            <div class="subtabs">
+              <button class="subtab-btn active" data-devtab="list">Device List</button>
+              <button class="subtab-btn" data-devtab="tokens">Claim Tokens</button>
+            </div>
+            <div class="actions-row">
+              <button class="btn btn-secondary btn-sm" id="claimTokensBtn">+ Generate Claim Token</button>
+              <button class="btn btn-primary btn-sm" id="newDeviceBtn">+ Register Device</button>
+            </div>
+          </div>
+
+          <!-- Sub-tab 1: Device List -->
+          <div id="devtab-list" class="subtab-panel active">
+            <div class="devices-split">
+              <aside class="group-sidebar card">
+                <div class="group-sidebar-header">
+                  <h3>Device Groups</h3>
+                  <button class="btn btn-primary btn-xs" id="newGroupBtn">+ New Group</button>
+                </div>
+                <div class="group-list" id="groupSidebarList">
+                  <button class="group-item active" data-group="__all__">
+                    <span class="group-item-left">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                      <span>All Devices</span>
+                    </span>
+                    <span class="group-count" id="groupAllCount">0</span>
+                  </button>
+                  <button class="group-item" data-group="__ungrouped__">
+                    <span class="group-item-left">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                      <span>Ungrouped</span>
+                    </span>
+                    <span class="group-count" id="groupUngroupedCount">0</span>
+                  </button>
+                </div>
+              </aside>
+
+              <div class="devices-main">
+                <div class="card">
+                  <div class="toolbar-between">
+                    <div class="toolbar-left">
+                      <input type="text" id="deviceSearchInput" placeholder="Search device ID / product / name..." class="search-input" />
+                      <select id="deviceStatusFilter" class="select-sm">
+                        <option value="">All Statuses</option>
+                        <option value="active">Active (active)</option>
+                        <option value="provisioned">Provisioned (provisioned)</option>
+                        <option value="disabled">Disabled (disabled)</option>
+                        <option value="revoked">Revoked (revoked)</option>
+                      </select>
+                    </div>
+                    <div class="actions-row">
+                      <button class="btn btn-secondary btn-sm" id="batchGroupBtn" disabled>Assign Group</button>
+                      <button class="btn btn-danger btn-sm" id="batchDeleteDevicesBtn" disabled>Batch Delete</button>
+                    </div>
+                  </div>
+
+                  <div class="table-wrap">
+                    <table class="devices-table">
+                      <thead>
+                        <tr>
+                          <th style="width:32px;"><input type="checkbox" id="deviceSelectAll" /></th>
+                          <th>Device ID / Name</th>
+                          <th>Product / Group</th>
+                          <th>Protocol</th>
+                          <th>Status / Last Seen</th>
+                          <th style="width:292px;">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody id="devicesTableBody">
+                        <tr><td colspan="6" class="empty-cell">Loading...</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="pagination-bar" id="devicesPaginationBar">
+                    <span class="muted" id="devicesPageInfo">0 devices total</span>
+                    <div class="actions-row" id="devicesPageControls"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 2: Claim Tokens -->
+          <div id="devtab-tokens" class="subtab-panel">
+            <div class="card">
+              <div class="card-header">
+                <h3>One-Time Claim Tokens</h3>
+                <button class="btn btn-secondary btn-sm" id="createClaimTokenBtn">+ Generate Claim Token</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Token Prefix</th>
+                      <th>Product</th>
+                      <th>Device ID</th>
+                      <th>Status (One-Time)</th>
+                      <th>Expires At</th>
+                      <th>Redeemed At / IP</th>
+                    </tr>
+                  </thead>
+                  <tbody id="claimTokensTableBody">
+                    <tr><td colspan="6" class="empty-cell">No claim tokens yet</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 4: Forwarding (9 External Targets + Outbox) ==================== -->
+        <section id="tab-forwarding" class="tab-panel">
+          <div class="alert-banner info" id="forwardingLocalPgHint" style="margin-bottom:12px;">
+            <div class="alert-banner-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              <span>Use this page to configure external forwarding to third-party databases, MQs, webhooks, and object storage. To persist data in the <strong>local built-in PostgreSQL wide table</strong>, enable the toggle in Products.</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="forwardingGoProductsBtn">Go to Products -&gt;</button>
+          </div>
+
+          <div class="alert-banner warn hidden" id="legacyLocalPgActiveBanner">
+            <div class="alert-banner-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span id="legacyLocalPgActiveText">A legacy local PostgreSQL wide-table forwarding rule is still active. It has been replaced by the product-level toggle; please enable it on the corresponding products and disable/delete the legacy rule (backend deduplication prevents double writes).</span>
+            </div>
+            <button type="button" class="btn btn-warn btn-sm" id="legacyLocalPgGoProductsBtn">Migrate in Products -&gt;</button>
+          </div>
+
+          <div class="alert-banner info hidden" id="legacyLocalPgInfoBanner">
+            <div class="alert-banner-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              <span id="legacyLocalPgInfoText">The upgrade automatically migrated legacy local PG wide-table rules to product-level toggles and disabled the old sinks. Click to safely clean them up.</span>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="cleanupLegacyLocalPgSinksBtn">Clean Up Legacy Sinks</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="dismissLegacyLocalPgInfoBtn">Dismiss</button>
+            </div>
+          </div>
+
+          <div class="subtab-bar">
+            <div class="subtabs">
+              <button class="subtab-btn active" data-subtab="rules">Forwarding Rules</button>
+              <button class="subtab-btn" data-subtab="outbox">Outbox Queue &amp; Failures</button>
+            </div>
+            <div class="actions-row">
+              <button class="btn btn-danger btn-sm" id="batchDeleteRulesBtn" disabled>Batch Delete Rules</button>
+              <button class="btn btn-primary" id="newForwardingRuleBtn">+ New Rule</button>
+            </div>
+          </div>
+
+          <!-- Sub-tab 1: Unified forwarding rules table -->
+          <div id="subtab-rules" class="subtab-panel active">
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:32px;"><input type="checkbox" id="ruleSelectAll" /></th>
+                      <th>Rule Name / ID</th>
+                      <th>Enabled</th>
+                      <th>Data Scope</th>
+                      <th>Target Sink</th>
+                      <th>Backlog / Delivery Stats</th>
+                      <th style="width:218px;">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="forwardingRulesBody">
+                    <tr><td colspan="7" class="empty-cell">Loading...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 2: Outbox queue and failure troubleshooting -->
+          <div id="subtab-outbox" class="subtab-panel">
+            <div class="card">
+              <div class="card-header">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h3>Outbox Transactional Queue (sys_outbox)</h3>
+                  <span class="badge info" id="outboxRetentionBadge">Delivered entries auto-expire after 24h; pending and failed entries are retained permanently</span>
+                </div>
+                <div class="actions-row">
+                  <select id="outboxStatusFilter" class="select-sm">
+                    <option value="">All Statuses</option>
+                    <option value="pending">pending (Queued)</option>
+                    <option value="retrying">retrying (Retrying)</option>
+                    <option value="dead_letter">dead_letter (Failed)</option>
+                    <option value="delivered">delivered (Delivered)</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" id="cleanupOutboxBtn">Clean Expired Delivered</button>
+                  <button class="btn btn-warn btn-sm" id="replayAllDeadBtn">Replay All Failed</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Target Sink</th>
+                      <th>Device ID</th>
+                      <th>Dedup Key (DedupKey)</th>
+                      <th>Status</th>
+                      <th>Retries</th>
+                      <th>Last Error</th>
+                      <th>Expires At (TTL)</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="outboxTableBody">
+                    <tr><td colspan="9" class="empty-cell">No Outbox records</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 5: Operations (3 minimalist sub-tabs) ==================== -->
+        <section id="tab-ops" class="tab-panel">
+          <div class="subtab-bar">
+            <div class="subtabs">
+              <button class="subtab-btn active" data-opstab="sim">Simulator &amp; Live Trace</button>
+              <button class="subtab-btn" data-opstab="query">Local Wide-Table Query &amp; Read-Only API</button>
+              <button class="subtab-btn" data-opstab="audit">Security Audit Logs</button>
+            </div>
+          </div>
+
+          <!-- Sub-tab 1: Simulator & live message trace -->
+          <div id="opstab-sim" class="subtab-panel active">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Online Simulator (Virtual Device Uplink)</h3>
+                  <p class="muted">Test decoding, device shadow updates, last 20 traces, and on-demand Outbox forwarding without physical hardware</p>
+                </div>
+                <span class="badge info">Live Check</span>
+              </div>
+              <div class="sim-grid">
+                <div class="sim-left">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label>Target Device</label>
+                      <select id="simDeviceSelect"></select>
+                    </div>
+                    <div class="form-group">
+                      <label>Protocol</label>
+                      <select id="simProtocolSelect"></select>
+                    </div>
+                  </div>
+                  <div id="simDeviceModeHint" class="sim-mode-bar hidden"></div>
+                  <div class="form-group">
+                    <label>Telemetry JSON Payload (fields)</label>
+                    <textarea id="simFieldsInput" rows="4">{"temp": 26.5, "humidity": 58.2}</textarea>
+                  </div>
+                  <div class="actions-row">
+                    <button class="btn btn-secondary btn-sm" id="simFillSampleBtn">Fill Sample from Product Fields</button>
+                    <button class="btn btn-primary" id="simSubmitBtn">Send Simulated Uplink</button>
+                  </div>
+                </div>
+                <div class="sim-right">
+                  <div class="sim-result-title">Decoupled Pipeline Receipt</div>
+                  <div class="sim-pills" id="simStatusPills">
+                    <span class="badge neutral">Gateway: -</span>
+                    <span class="badge neutral">Shadow: -</span>
+                    <span class="badge neutral">Local PG: -</span>
+                    <span class="badge neutral">Outbox: -</span>
+                  </div>
+                  <div class="code-wrap" style="flex:1;">
+                    <button type="button" class="copy-btn" data-copy-target="#simResultOutput">Copy</button>
+                    <pre class="code-block" id="simResultOutput">// Select a device and click "Send Simulated Uplink" to inspect shadow, trace, and rule match results</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live message traces (last 20) -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Live Message Trace (Last 20 Ingestion Traces)</h3>
+                  <p class="muted">All device uplinks are recorded in an in-memory ring buffer for troubleshooting, regardless of forwarding rules</p>
+                </div>
+                <div class="actions-row">
+                  <input type="text" id="traceDeviceFilter" placeholder="Filter by device_id (optional)" class="input-sm" />
+                  <button class="btn btn-secondary btn-sm" id="refreshTracesBtn">Refresh Traces</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:160px;">Received At</th>
+                      <th>Device ID</th>
+                      <th>Product</th>
+                      <th>Protocol</th>
+                      <th>Route Status</th>
+                      <th>Payload (Fields)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tracesTableBody">
+                    <tr><td colspan="6" class="empty-cell">No traces yet. Waiting for device uplinks or click "Send Simulated Uplink" above.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 2: Local wide-table query & read-only integration -->
+          <div id="opstab-query" class="subtab-panel">
+            <div id="opsLocalPgAlert" class="alert-banner warn hidden">
+              <div class="alert-banner-left">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span>No products currently have Local PostgreSQL historical storage enabled and no historical wide tables exist. Enable it on target products in Products to query data or expose read-only endpoints.</span>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="enableLocalPgBtn">Go to Products to Enable -&gt;</button>
+            </div>
+
+            <div id="opsProductReadonlyNotice" class="alert-banner info hidden">
+              <div class="alert-banner-left">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span id="opsProductReadonlyNoticeText"></span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header" style="margin-bottom:10px;">
+                <h3>Wide-Table &amp; Read-Only View Query</h3>
+                <span class="muted">Query normalized columns and <code>extra JSONB</code> by product wide table or <code>v_*</code> read-only view</span>
+              </div>
+              <div class="toolbar-row">
+                <select id="telemetryTableSelect" class="select-sm"></select>
+                <input type="text" id="telemetryDeviceInput" placeholder="device_id (optional)" class="input-sm" />
+                <select id="telemetryLimitSelect" class="select-sm">
+                  <option value="20">Last 20 rows</option>
+                  <option value="50" selected>Last 50 rows</option>
+                  <option value="100">Last 100 rows</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="queryTelemetryBtn">Run Query</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="opsWideSchemaBtn" style="margin-left:auto;">Wide-Table Columns (Advanced)</button>
+              </div>
+              <div class="table-wrap">
+                <table id="telemetryResultTable">
+                  <thead id="telemetryTableHead">
+                    <tr><th>device_id</th><th>device_ts</th><th>recv_ts</th><th>protocol</th><th>Columns / extra JSONB</th></tr>
+                  </thead>
+                  <tbody id="telemetryTableBody">
+                    <tr><td colspan="5" class="empty-cell">Select a table/view and click "Run Query"</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card" id="readonlyGuideCard">
+              <div class="card-header">
+                <h3>Downstream Read-Only Integration (PostgreSQL &amp; HTTP API)</h3>
+                <span class="badge ok" id="readonlyTablesCountBadge">Strict Read-Only Isolation</span>
+              </div>
+              <div id="readonlyLockedHint" class="readonly-locked-note hidden">
+                No local PG wide tables or historical read-only tables are currently exposed. Enable Local PG storage on any product in Products to let downstream apps query safely via PostgreSQL <code>iot_reader</code> or the HTTP read-only endpoint.
+              </div>
+              <div id="readonlyGuideBody" class="grid-2 guide-block">
+                <div>
+                  <h4>1. Restricted PostgreSQL Read-Only Role (<code>iot_reader</code>)</h4>
+                  <p class="muted">Granted <code>SELECT</code> only on business wide tables and <code>v_*</code> read-only views; access to <code>sys_*</code> tables and any DDL/DML is denied:</p>
+                  <div class="code-wrap">
+                    <button type="button" class="copy-btn" data-copy-target="#pgReaderGuideCode">Copy</button>
+                    <pre class="code-block" id="pgReaderGuideCode">SELECT device_id, device_ts, recv_ts, protocol, temp, humidity, extra
+FROM v_dtu_temperature
+ORDER BY device_ts DESC
+LIMIT 100;</pre>
+                  </div>
+                </div>
+                <div>
+                  <h4>2. HTTP Read-Only Query Endpoint (GET + Readonly Token only)</h4>
+                  <p class="muted">Non-GET requests return <code>405 Method Not Allowed</code>; only registered wide tables and views are allowed:</p>
+                  <div class="code-wrap">
+                    <button type="button" class="copy-btn" data-copy-target="#httpReadonlyGuideCode">Copy</button>
+                    <pre class="code-block" id="httpReadonlyGuideCode">curl -H "X-Readonly-Token: &lt;READONLY_API_TOKEN&gt;" \
+  "http://&lt;HOST&gt;:8088/api/v1/readonly/tables"
+
+curl -H "Authorization: Bearer &lt;READONLY_API_TOKEN&gt;" \
+  "http://&lt;HOST&gt;:8088/api/v1/readonly/query?table=v_dtu_temperature&amp;limit=50"</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 3: Security audit logs -->
+          <div id="opstab-audit" class="subtab-panel">
+            <div class="card">
+              <div class="card-header">
+                <h3>Security &amp; Operations Audit Logs (sys_audit_logs)</h3>
+                <button class="btn btn-secondary btn-sm" id="refreshAuditBtn">Refresh Logs</button>
+              </div>
+              <div class="table-wrap audit-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:165px;">Timestamp</th>
+                      <th style="width:140px;">Actor</th>
+                      <th style="width:180px;">Action</th>
+                      <th>Target</th>
+                      <th style="width:90px;">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody id="auditLogsBody">
+                    <tr><td colspan="5" class="empty-cell">No audit logs</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Common modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog" id="modalDialog">
+      <div class="modal-header">
+        <h3 id="modalTitle">Action</h3>
+        <button class="modal-close" id="modalCloseBtn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/js/core.js"></script>
+  <script src="/js/overview.js"></script>
+  <script src="/js/products.js"></script>
+  <script src="/js/devices.js"></script>
+  <script src="/js/forwarding.js"></script>
+  <script src="/js/ops.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

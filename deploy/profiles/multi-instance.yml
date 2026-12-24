@@ -1,0 +1,84 @@
+# Multi-Instance Horizontal Scaling Overlay (2-Replica IoT-Hub Embedded MQTT + Nginx L4/L7 HA + PG LISTEN/NOTIFY)
+# Usage (run from deploy/):
+#   docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
+#   (Optional TimescaleDB: append --profile timescaledb after setting IOT_PG_DSN=@timescaledb:5432 in .env)
+#
+# Architecture:
+#   - Both iot-hub and iot-hub-2 run embedded MIT mochi-mqtt (IOT_MQTT_MODE=embedded, 1-Hop zero-loss)
+#     balanced behind Nginx L4/L7 HA (:1883/:8883/:8083/:8088/:8090/:8443/:9001/:9002/:6207/:2101).
+#   - Both replicas share PostgreSQL (backend-db-net) and synchronize cache/sinks/kicks/sessions/TLS in
+#     real time via PostgreSQL LISTEN/NOTIFY (channel: iothub_cluster_events).
+#   - Both replicas enforce GOMEMLIMIT (default 1700MiB under 2g limit) to eliminate MQTT connection OOM.
+
+services:
+  iot-hub:
+    environment:
+      IOT_MQTT_MODE: embedded
+      IOT_CLUSTER_SYNC_ENABLED: "true"
+      IOT_CLUSTER_INSTANCE_ID: iot-hub-1
+      # Budget connections across replicas (e.g. 2 * 20 = 40 + LISTEN/NOTIFY/ops <= PG max_connections=100)
+      IOT_PG_MAX_CONNS: ${IOT_CLUSTER_PG_MAX_CONNS:-20}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  iot-hub-2:
+    image: iot-hub:v2.2.1
+    container_name: ${IOT_HUB_2_CONTAINER:-iot-hub-2}
+    restart: unless-stopped
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      IOT_MQTT_MODE: embedded
+      IOT_BUSINESS_ACK_ENABLED: ${IOT_BUSINESS_ACK_ENABLED:-false}
+      IOT_BUSINESS_ACK_PRODUCTS: ${IOT_BUSINESS_ACK_PRODUCTS:-}
+      IOT_BUSINESS_ACK_BATCH_WINDOW: ${IOT_BUSINESS_ACK_BATCH_WINDOW:-50ms}
+      IOT_BUSINESS_ACK_MAX_BATCH: ${IOT_BUSINESS_ACK_MAX_BATCH:-100}
+      IOT_BUSINESS_ACK_QOS: ${IOT_BUSINESS_ACK_QOS:-0}
+      IOT_CLUSTER_SYNC_ENABLED: "true"
+      IOT_CLUSTER_INSTANCE_ID: iot-hub-2
+      GOMEMLIMIT: ${IOT_HUB_GOMEMLIMIT:-1700MiB}
+      # Budget connections across replicas (e.g. 2 * 20 = 40 + LISTEN/NOTIFY/ops <= PG max_connections=100)
+      IOT_PG_MAX_CONNS: ${IOT_CLUSTER_PG_MAX_CONNS:-20}
+    ports:
+      - "${IOT_HUB_2_MQTT_BIND:-127.0.0.1:21883}:1883"
+      - "${IOT_HUB_2_MQTTS_BIND:-127.0.0.1:28883}:8883"
+      - "${IOT_HUB_2_MQTTWS_BIND:-127.0.0.1:28083}:8083"
+      - "${IOT_HUB_2_ADMIN_BIND:-127.0.0.1:28088}:8088"
+      - "${IOT_HUB_2_HTTP_BIND:-127.0.0.1:28090}:8090"
+      - "${IOT_HUB_2_HTTPS_BIND:-127.0.0.1:28443}:8443"
+      - "${IOT_HUB_2_TCP_BIND:-127.0.0.1:29001}:9001"
+      - "${IOT_HUB_2_UDP_BIND:-127.0.0.1:29002}:9002/udp"
+      - "${IOT_HUB_2_JT808_BIND:-127.0.0.1:26207}:6207"
+      - "${IOT_HUB_2_NTRIP_BIND:-127.0.0.1:22101}:2101"
+    volumes:
+      - ./certs:/app/certs:ro
+      - hub2_spool:/app/spool
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: ${IOT_HUB_MEM_LIMIT:-2g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "/app/iot-hub", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - default
+      - backend-db-net
+
+volumes:
+  hub2_spool:

@@ -1,0 +1,133 @@
+# Transient Verification Targets for Acceptance Criteria #2 & #3
+# Attaches to the iot-hub-net network created by docker-compose.yml.
+# Usage:
+#   docker compose -f docker-compose.verify.yml up -d
+#   docker compose -f docker-compose.verify.yml down -v
+
+services:
+  mysql-legacy:
+    image: mysql:8.0.41
+    container_name: iot-verify-mysql-legacy
+    restart: "no"
+    ports:
+      - "127.0.0.1:${VERIFY_MYSQL_PORT:-13306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${VERIFY_MYSQL_PASSWORD:-verify_mysql_pass}
+      MYSQL_DATABASE: iot_data
+      TZ: Asia/Shanghai
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat <<'SQL' > /docker-entrypoint-initdb.d/01-legacy-schema.sql
+        CREATE DATABASE IF NOT EXISTS iot_data
+          DEFAULT CHARACTER SET utf8mb4
+          DEFAULT COLLATE utf8mb4_unicode_ci;
+        USE iot_data;
+
+        CREATE TABLE IF NOT EXISTS sensor_env (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          ts DATETIME(3) NOT NULL,
+          device_id VARCHAR(64) NOT NULL,
+          protocol VARCHAR(32) DEFAULT NULL,
+          dedup_key VARCHAR(64) DEFAULT NULL,
+          temp DOUBLE DEFAULT NULL,
+          humidity DOUBLE DEFAULT NULL,
+          pressure DOUBLE DEFAULT NULL,
+          battery DOUBLE DEFAULT NULL,
+          PRIMARY KEY (id),
+          UNIQUE KEY uk_dedup (dedup_key),
+          KEY idx_device_ts (device_id, ts),
+          KEY idx_ts (ts)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+        CREATE TABLE IF NOT EXISTS dtu_temperature (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          ts DATETIME(3) NOT NULL,
+          device_id VARCHAR(64) NOT NULL,
+          protocol VARCHAR(32) DEFAULT NULL,
+          dedup_key VARCHAR(64) DEFAULT NULL,
+          temp DOUBLE DEFAULT NULL,
+          humidity DOUBLE DEFAULT NULL,
+          voltage DOUBLE DEFAULT NULL,
+          current DOUBLE DEFAULT NULL,
+          rssi BIGINT DEFAULT NULL,
+          battery DOUBLE DEFAULT NULL,
+          PRIMARY KEY (id),
+          UNIQUE KEY uk_dedup (dedup_key),
+          KEY idx_device_ts (device_id, ts),
+          KEY idx_ts (ts)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        SQL
+        exec /usr/local/bin/docker-entrypoint.sh mysqld \
+          --character-set-server=utf8mb4 \
+          --collation-server=utf8mb4_unicode_ci \
+          --default-time-zone=+08:00
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  webhook-echo:
+    image: python:3.12.9-alpine3.21
+    container_name: iot-verify-webhook-echo
+    restart: "no"
+    ports:
+      - "127.0.0.1:8099:8099"
+    command:
+      - python3
+      - -u
+      - -c
+      - |
+        import http.server, json, threading
+        lock = threading.Lock()
+        events = []
+        keys = set()
+        class Handler(http.server.BaseHTTPRequestHandler):
+          def log_message(self, fmt, *args): pass
+          def _send(self, code, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+          def do_GET(self):
+            if self.path == "/healthz":
+              self._send(200, {"status": "ok"})
+            elif self.path.startswith("/events") or self.path.startswith("/stats"):
+              with lock:
+                self._send(200, {"count": len(events), "unique_keys": len(keys), "events": events[-200:]})
+            else:
+              self._send(404, {"error": "not found"})
+          def do_DELETE(self):
+            with lock:
+              events.clear()
+              keys.clear()
+            self._send(200, {"cleared": True})
+          def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            idem = self.headers.get("X-Idempotency-Key", "")
+            sig = self.headers.get("X-IoTHub-Signature", "")
+            try:
+              payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+              payload = {"raw": raw.decode("utf-8", errors="replace")}
+            with lock:
+              events.append({"idempotency_key": idem, "signature": sig, "payload": payload})
+              if idem:
+                keys.add(idem)
+            self._send(200, {"ok": True, "idempotency_key": idem})
+        http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/healthz')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  default:
+    external: true
+    name: ${IOT_HUB_NET:-iot-hub-net}

@@ -1,0 +1,25 @@
+# Large offline build artifacts (>100MB GitHub limit; keep .sha256 if published externally)
+dist/*.tar.gz
+dist/*.tar
+
+# Compiled binaries
+/iot-hub
+/iot-bench
+*.exe
+
+# Runtime secrets, TLS keys/certs, credential sheets, and backups
+**/.env
+!**/.env.example
+**/.env.deploy
+!**/.env.deploy.example
+*.local.md
+deploy/certs/
+deploy/backups/
+
+# OS / Python / Editor artifacts
+**/__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+~$*

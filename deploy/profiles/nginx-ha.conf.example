@@ -1,0 +1,235 @@
+# Nginx L7/L4 High-Availability Load Balancer Template for IoT-Hub v2.2.1 Multi-Instance Cluster
+# Requires nginx >= 1.27.3 (pinned image nginx:1.27.5-alpine) for native upstream `resolve` support.
+#
+# Purpose (Dual Embedded-MQTT Hub Failover, zero external NanoMQ):
+#   1. L4 stream load balancing for Embedded MQTT (:1883), MQTTS TLS/PQC passthrough (:8883),
+#      and MQTT over WebSocket (:8083) across iot-hub + iot-hub-2 (`least_conn` + `so_keepalive=on`).
+#   2. L7 Admin Console (:8088) across iot-hub + iot-hub-2 with ip_hash sticky Admin sessions
+#      and automatic proxy_next_upstream failover.
+#   3. L7 HTTP device ingest & provisioning (:8090) across iot-hub + iot-hub-2
+#      (with non_idempotent failover on POST /api/v1/ingest).
+#   4. L4 stream passthrough for HTTPS/PQC TLS (:8443), raw TCP (:9001), JT808 (:6207),
+#      NTRIP (:2101), and UDP (:9002) across iot-hub + iot-hub-2.
+#
+# Usage:
+#   - Run Nginx on the same Docker network (`iot-hub-net`, container name `nginx-ha`) and set in deploy/.env:
+#       IOT_MQTT_MODE=embedded
+#       IOT_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+#     (Setting IOT_TRUSTED_PROXIES lets iot-hub trust X-Forwarded-For / X-Real-IP from Nginx so admin
+#     login rate-limiting and audit logs record real client IPs instead of the Nginx container IP.)
+#   - If Nginx runs directly on the host instead of inside `iot-hub-net`, replace Docker service hostnames
+#     and `resolve` directives below with `127.0.0.1:11883` / `127.0.0.1:21883`, `127.0.0.1:18088` / `127.0.0.1:28088`, etc.
+
+pid /tmp/nginx.pid;
+worker_processes auto;
+
+events {
+    worker_connections 16384;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+    sendfile      on;
+    keepalive_timeout 65;
+
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    resolver_timeout 2s;
+
+    # Admin Console Upstream (:8088)
+    # ip_hash keeps Admin sessions sticky to one replica while failing over when a hub is down.
+    upstream iot_hub_admin {
+        zone iot_hub_admin_zone 64k;
+        ip_hash;
+        server iot-hub:8088   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:8088 max_fails=2 fail_timeout=5s resolve;
+        keepalive 64;
+    }
+
+    # HTTP Device Ingest & Provisioning Upstream (:8090)
+    upstream iot_hub_http {
+        zone iot_hub_http_zone 64k;
+        least_conn;
+        server iot-hub:8090   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:8090 max_fails=2 fail_timeout=5s resolve;
+        keepalive 128;
+    }
+
+    # L7 Admin Console, Readonly API & /api/v1/healthz (:8088)
+    server {
+        listen 8088;
+        server_name _;
+
+        # IMPORTANT: Set IOT_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 in .env
+        # so admin login rate-limiting and audit logs see real client IPs behind Nginx.
+        location / {
+            proxy_pass http://iot_hub_admin;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 3s;
+            proxy_send_timeout 30s;
+            proxy_read_timeout 30s;
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 2;
+        }
+    }
+
+    # L7 HTTP Device Telemetry Ingest & Claim Provisioning (:8090)
+    server {
+        listen 8090;
+        server_name _;
+        client_max_body_size 4m;
+
+        # Device telemetry ingest POST retries next healthy replica on transport/502-504 errors
+        location = /api/v1/ingest {
+            proxy_pass http://iot_hub_http;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 2s;
+            proxy_send_timeout 15s;
+            proxy_read_timeout 15s;
+            proxy_next_upstream error timeout invalid_header http_502 http_503 http_504 non_idempotent;
+            proxy_next_upstream_tries 2;
+        }
+
+        location / {
+            proxy_pass http://iot_hub_http;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 2s;
+            proxy_send_timeout 15s;
+            proxy_read_timeout 15s;
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 2;
+        }
+    }
+}
+
+# L4 Stream Load Balancing (:1883 MQTT, :8883 MQTTS, :8083 WS, :8443 HTTPS/PQC TLS, :9001 TCP, :6207 JT808, :2101 NTRIP, :9002 UDP)
+stream {
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    resolver_timeout 2s;
+
+    upstream iot_hub_mqtt {
+        zone iot_hub_mqtt_zone 64k;
+        least_conn;
+        server iot-hub:1883   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:1883 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_mqtts {
+        zone iot_hub_mqtts_zone 64k;
+        least_conn;
+        server iot-hub:8883   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:8883 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_mqttws {
+        zone iot_hub_mqttws_zone 64k;
+        least_conn;
+        server iot-hub:8083   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:8083 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_https {
+        zone iot_hub_https_zone 64k;
+        least_conn;
+        server iot-hub:8443   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:8443 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_tcp {
+        zone iot_hub_tcp_zone 64k;
+        least_conn;
+        server iot-hub:9001   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:9001 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_jt808 {
+        zone iot_hub_jt808_zone 64k;
+        least_conn;
+        server iot-hub:6207   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:6207 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_ntrip {
+        zone iot_hub_ntrip_zone 64k;
+        least_conn;
+        server iot-hub:2101   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:2101 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    upstream iot_hub_udp {
+        zone iot_hub_udp_zone 64k;
+        server iot-hub:9002   max_fails=2 fail_timeout=5s resolve;
+        server iot-hub-2:9002 max_fails=2 fail_timeout=5s resolve;
+    }
+
+    server {
+        listen 1883 so_keepalive=on;
+        proxy_pass iot_hub_mqtt;
+        proxy_connect_timeout 3s;
+        proxy_timeout 600s;
+    }
+
+    server {
+        listen 8883 so_keepalive=on;
+        proxy_pass iot_hub_mqtts;
+        proxy_connect_timeout 3s;
+        proxy_timeout 600s;
+    }
+
+    server {
+        listen 8083 so_keepalive=on;
+        proxy_pass iot_hub_mqttws;
+        proxy_connect_timeout 3s;
+        proxy_timeout 600s;
+    }
+
+    server {
+        listen 8443;
+        proxy_pass iot_hub_https;
+        proxy_connect_timeout 3s;
+        proxy_timeout 60s;
+    }
+
+    server {
+        listen 9001;
+        proxy_pass iot_hub_tcp;
+        proxy_connect_timeout 3s;
+        proxy_timeout 300s;
+    }
+
+    server {
+        listen 6207;
+        proxy_pass iot_hub_jt808;
+        proxy_connect_timeout 3s;
+        proxy_timeout 300s;
+    }
+
+    server {
+        listen 2101;
+        proxy_pass iot_hub_ntrip;
+        proxy_connect_timeout 3s;
+        proxy_timeout 300s;
+    }
+
+    server {
+        listen 9002 udp;
+        proxy_pass iot_hub_udp;
+        proxy_responses 0;
+        proxy_timeout 10s;
+    }
+}

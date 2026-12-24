@@ -1,0 +1,77 @@
+# Hub Dual-Replica Failover Nginx L4/L7 Load Balancer Overlay for IoT-Hub v2.2.1 Multi-Instance Cluster
+# Moves all 10 iot-hub direct host ports to loopback (127.0.0.1:11883/:18883/:18083/:18088/:18090/:18443/:19001/:19002/:16207/:12101)
+# so Nginx HA owns public :1883, :8883, :8083, :8088, :8090, :8443, :9001, :9002/udp, :6207, and :2101 without host port conflicts.
+# Note: Nginx HA distributes both L7 HTTP/Admin and L4 MQTT/MQTTS/WS/HTTPS/TCP/UDP across dual embedded-MQTT replicas
+# (zero external Broker). In single-host Compose, nginx-ha and postgres remain single-instance boundaries unless fronted externally.
+#
+# Recommended in deploy/.env:
+#   IOT_MQTT_MODE=embedded
+#   IOT_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+#
+# Usage (run from deploy/):
+#   docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
+
+services:
+  iot-hub:
+    ports: !override
+      - "${IOT_HUB_1_MQTT_BIND:-127.0.0.1:11883}:1883"
+      - "${IOT_HUB_1_MQTTS_BIND:-127.0.0.1:18883}:8883"
+      - "${IOT_HUB_1_MQTTWS_BIND:-127.0.0.1:18083}:8083"
+      - "${IOT_HUB_1_ADMIN_BIND:-127.0.0.1:18088}:8088"
+      - "${IOT_HUB_1_HTTP_BIND:-127.0.0.1:18090}:8090"
+      - "${IOT_HUB_1_HTTPS_BIND:-127.0.0.1:18443}:8443"
+      - "${IOT_HUB_1_TCP_BIND:-127.0.0.1:19001}:9001"
+      - "${IOT_HUB_1_UDP_BIND:-127.0.0.1:19002}:9002/udp"
+      - "${IOT_HUB_1_JT808_BIND:-127.0.0.1:16207}:6207"
+      - "${IOT_HUB_1_NTRIP_BIND:-127.0.0.1:12101}:2101"
+
+  nginx-ha:
+    image: nginx:1.27.5-alpine
+    container_name: ${NGINX_HA_CONTAINER:-iot-hub-nginx-ha}
+    restart: unless-stopped
+    user: "101:101"
+    command: ["nginx", "-g", "daemon off;"]
+    ports:
+      - "${NGINX_MQTT_BIND:-1883}:1883"
+      - "${NGINX_MQTTS_BIND:-8883}:8883"
+      - "${NGINX_MQTTWS_BIND:-8083}:8083"
+      - "${NGINX_ADMIN_BIND:-8088}:8088"
+      - "${NGINX_HTTP_BIND:-8090}:8090"
+      - "${NGINX_HTTPS_BIND:-8443}:8443"
+      - "${NGINX_TCP_BIND:-9001}:9001"
+      - "${NGINX_UDP_BIND:-9002}:9002/udp"
+      - "${NGINX_JT808_BIND:-6207}:6207"
+      - "${NGINX_NTRIP_BIND:-2101}:2101"
+    volumes:
+      - ./profiles/nginx-ha.conf.example:/etc/nginx/nginx.conf:ro
+    depends_on:
+      iot-hub:
+        condition: service_healthy
+      iot-hub-2:
+        condition: service_healthy
+    mem_limit: 256m
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:mode=1777
+      - /var/run:mode=1777
+      - /tmp:mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 && (grep -q ':1F98 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null || nc -z 127.0.0.1 8088)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - default
