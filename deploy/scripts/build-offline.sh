@@ -123,11 +123,14 @@ fi
 if [[ -f "${ROOT_DIR}/docs/deployment-and-operations-guide.md" ]]; then
   cp "${ROOT_DIR}/docs/deployment-and-operations-guide.md" "${PKG_ROOT}/docs/deployment-and-operations-guide.md"
 fi
+if [[ -f "${ROOT_DIR}/docs/USAGE.md" ]]; then
+  cp "${ROOT_DIR}/docs/USAGE.md" "${PKG_ROOT}/docs/USAGE.md"
+fi
 if [[ -f "${ROOT_DIR}/docs/stress-test-and-capacity-report.md" ]]; then
   cp "${ROOT_DIR}/docs/stress-test-and-capacity-report.md" "${PKG_ROOT}/docs/stress-test-and-capacity-report.md"
 fi
 
-for pf in README.md low-spec-1c2g.env.example multi-instance.yml nginx-ha.yml nginx-ha.conf.example; do
+for pf in README.md low-spec-1c2g.env.example high-capacity-4c8g.env.example multi-instance.yml nginx-ha.yml nginx-ha.conf.example; do
   if [[ -f "${DEPLOY_DIR}/profiles/${pf}" ]]; then
     cp "${DEPLOY_DIR}/profiles/${pf}" "${PKG_ROOT}/profiles/${pf}"
     case "${pf}" in

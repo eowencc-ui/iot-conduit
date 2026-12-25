@@ -2,8 +2,8 @@
 
 FROM golang:1.24.2-alpine3.21 AS builder
 
-ARG GOPROXY=https://goproxy.cn,direct
-ARG GOSUMDB=sum.golang.google.cn
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
 ARG APP_VERSION=v2.2.1
 ARG GIT_COMMIT=dev
 ARG BUILD_TIME=unknown

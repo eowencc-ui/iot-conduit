@@ -322,7 +322,12 @@ END
 $$;
 SQL
 
-echo "[install] IoT-Hub v2.2.1 installation complete!"
+echo "[install] IoT Conduit v2.2.1 installation complete!"
+if [[ "${USE_TIMESCALEDB}" == "true" ]]; then
+  echo "[install] Deployment Mode        : TimescaleDB opt-in (iot-hub + timescale/timescaledb:2.18.2-pg16)"
+else
+  echo "[install] Deployment Mode        : Minimal Standalone (iot-hub + postgres:16.8-alpine)"
+fi
 echo "[install] Storage Mode           : ${IOT_STORAGE_MODE:-decoupled} (Mode 0 shadow-only / Mode 1 local PG / Mode 2 external Outbox / Mode 3 atomic dual)"
 echo "[install] Outbox Retention       : ${IOT_OUTBOX_DELIVERED_RETENTION:-24h} (cleanup interval: ${IOT_OUTBOX_CLEANUP_INTERVAL:-5m})"
 echo "[install] Local PG Storage       : per-product checkbox (local_pg_enabled) + 9 external forwarding targets"

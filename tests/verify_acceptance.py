@@ -3,7 +3,7 @@
 IoT-Hub Production Acceptance & Capacity Benchmark Suite
 Covers Criteria 1, 2, 3, and 4 against a live deployed IoT-Hub stack.
 
-Reads configuration dynamically from /opt/iot-hub/deploy/.env (never hardcodes secrets).
+Reads configuration dynamically from deploy/.env in the repository (or IOT_ENV_FILE). Never hardcodes secrets.
 Uses Python 3 stdlib only.
 """
 
@@ -28,9 +28,13 @@ import urllib.parse
 import urllib.request
 
 
-DEFAULT_ENV_FILE = os.environ.get("IOT_ENV_FILE", "/opt/iot-hub-p2/deploy/.env")
-DEPLOY_DIR = os.environ.get("IOT_DEPLOY_DIR", "")
-OFFLINE_TARBALL = os.environ.get("IOT_OFFLINE_TARBALL", "/opt/iot-hub-p2/dist/iot-hub-v2.2.1-offline.tar.gz")
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DEFAULT_ENV_FILE = os.environ.get("IOT_ENV_FILE", os.path.join(_REPO_ROOT, "deploy", ".env"))
+DEPLOY_DIR = os.environ.get("IOT_DEPLOY_DIR", os.path.join(_REPO_ROOT, "deploy"))
+OFFLINE_TARBALL = os.environ.get(
+    "IOT_OFFLINE_TARBALL",
+    os.path.join(_REPO_ROOT, "dist", "iot-hub-v2.2.1-offline.tar.gz"),
+)
 IOT_HUB_NET = os.environ.get("IOT_HUB_NET", "iot-hub-net")
 
 
@@ -145,7 +149,7 @@ def resolve_pg_container(env, explicit=None):
             _CONTAINER_CACHE["pg"] = preferred
             return preferred
     for name, proj, svc, _ in rows:
-        if svc in target_svcs and not proj.startswith("iothub-p2-"):
+        if svc in target_svcs and not proj.startswith("iot-conduit-test-"):
             _CONTAINER_CACHE["pg"] = name
             return name
     _CONTAINER_CACHE["pg"] = "iot-hub-timescaledb" if want_tsdb else "iot-hub-postgres"
@@ -172,7 +176,7 @@ def resolve_hub_container(env, explicit=None):
         _CONTAINER_CACHE["hub"] = "iot-hub"
         return "iot-hub"
     for name, proj, svc, _ in rows:
-        if svc == "iot-hub" and not proj.startswith("iothub-p2-"):
+        if svc == "iot-hub" and not proj.startswith("iot-conduit-test-"):
             _CONTAINER_CACHE["hub"] = name
             return name
     _CONTAINER_CACHE["hub"] = "iot-hub"

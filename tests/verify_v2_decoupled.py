@@ -10,7 +10,7 @@ Covers:
           and Outbox Delivered Auto-Cleanup
   - V2-4: Security & Reliability Regression (Auth, MQTT ACL, Kick <2s, Readonly 405, PQC TLS 1.3)
 
-Dynamically reads /opt/iot-hub/deploy/.env on the server; never hardcodes or prints secrets.
+Dynamically reads deploy/.env from the repository (or IOT_ENV_FILE); never hardcodes or prints secrets.
 """
 
 import argparse
@@ -28,7 +28,10 @@ import urllib.error
 import urllib.request
 
 
-DEFAULT_ENV_FILE = "/opt/iot-hub/deploy/.env"
+DEFAULT_ENV_FILE = os.environ.get(
+    "IOT_ENV_FILE",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "deploy", ".env")),
+)
 
 
 def log(msg):
