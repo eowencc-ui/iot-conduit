@@ -23,6 +23,7 @@ IoT Conduit (runtime binary and Docker service: `iot-hub`, version `v2.2.1`) is 
 - [Feature Highlights](#feature-highlights)
 - [Comparison with Alternatives](#comparison-with-alternatives)
 - [Performance / Benchmarks](#performance--benchmarks)
+- [Deployment Modes](#deployment-modes)
 - [Quick Start](#quick-start)
 - [Web Console](#web-console)
 - [Protocols and Ports](#protocols-and-ports)
@@ -48,7 +49,7 @@ That split is the product. The default deployment is two containers: `iot-hub` p
 
 | What you get | Why it matters |
 | :--- | :--- |
-| **2-container default stack** | `iot-hub` + `postgres:16.8-alpine`. Optional TimescaleDB replaces PostgreSQL when you need hypertables. |
+| **2-container default stack** | Minimal Standalone: `iot-hub` + plain `postgres:16.8-alpine`. TimescaleDB and HA stay opt-in. |
 | **Embedded MQTT broker** | MIT-licensed `mochi-mqtt` on `:1883` / `:8883` / `:8083`. No extra broker hop in the default path. |
 | **Per-product routing** | Shadow-only debug, local PostgreSQL history, external forwarding, or both in one transaction. |
 | **Nine external sinks** | Webhook, MySQL, external PostgreSQL, MQTT, InfluxDB, Kafka, S3-compatible object storage, RabbitMQ, RocketMQ. |
@@ -170,15 +171,36 @@ A separate 2 vCPU / 4 GiB figure set appears in the author's architecture notes.
 
 ---
 
+## Deployment Modes
+
+IoT Conduit ships as one binary and one Compose file. Choose a mode; do not start TimescaleDB or a second replica unless you need them.
+
+| Mode | Default? | Containers | When to use |
+| :--- | :--- | :--- | :--- |
+| **Minimal Standalone** | Yes | `iot-hub` + plain PostgreSQL 16 | Out-of-the-box start for single-node, edge, and on-prem installs. Sized for a 2 vCPU / 4 GiB host. Embedded MQTT, no extra plugins. |
+| **TimescaleDB / Scale-Out** | No | TimescaleDB replaces PostgreSQL; optional second `iot-hub` + Nginx | High-volume hypertable compression and retention, or multi-instance HA. |
+
+The default `docker compose up` path never starts TimescaleDB, MySQL, InfluxDB, or Nginx. Those services sit behind Compose profiles or overlay files.
+
+### Upgrade from Minimal Standalone to TimescaleDB
+
+1. Back up the current database: `bash deploy/scripts/backup.sh`
+2. Stop the standalone stack: `docker compose -f deploy/docker-compose.yml down`
+3. Point `IOT_PG_DSN` at `@timescaledb:5432` and set `IOT_TIMESCALE_ENABLED=true`
+4. Start the opt-in profile: `bash deploy/scripts/install.sh --profile timescaledb`
+5. Restore if you need the old rows: `bash deploy/scripts/restore.sh --force <backup_file>`
+
+A fresh TimescaleDB install can skip the restore and start empty. Do not leave both `postgres` and `timescaledb` as the active primary.
+
 ## Quick Start
 
 ### Prerequisites
 
 - Docker Engine 24+ and Docker Compose v2, **or** Go 1.24+ plus PostgreSQL 16
 - `openssl` and `curl` for the install script
-- About 2 GiB RAM for a small lab stack; use the 1C2G preset on tiny hosts
+- 2 vCPU / 4 GiB RAM for the default standalone stack; use the 1C2G preset on smaller hosts
 
-### Option A: Docker Compose (recommended)
+### Option A: Minimal Standalone (default)
 
 ```bash
 git clone https://github.com/eowencc-ui/iot-conduit.git
@@ -187,7 +209,16 @@ bash scripts/install.sh
 bash scripts/smoke-check.sh
 ```
 
-`install.sh` creates `deploy/.env` with random secrets, issues a local CA and server certificate, starts `iot-hub` + PostgreSQL, waits for health, and creates the `iot_reader` role.
+`install.sh` creates `deploy/.env` with random secrets, issues a local CA and server certificate, starts only `iot-hub` + `postgres:16.8-alpine`, waits for health, and creates the `iot_reader` role. TimescaleDB is not pulled or started.
+
+Equivalent Compose invocation after `.env` and certificates exist:
+
+```bash
+cd deploy
+docker compose up -d --build
+```
+
+That default command starts exactly two containers.
 
 Then open:
 
@@ -203,14 +234,30 @@ curl -fsS http://127.0.0.1:8088/api/v1/healthz
 
 ![Health endpoints returning ok for the admin API and HTTP ingest listener](docs/images/terminal-health.png)
 
-### Option B: Low-spec 1C2G preset
+### Option B: TimescaleDB or scale-out (opt-in)
+
+```bash
+cd deploy
+
+# TimescaleDB compression / retention on a fresh install
+bash scripts/install.sh --profile timescaledb
+
+# Larger 4C8G single node, still plain PostgreSQL unless you add the profile
+ENV_EXAMPLE=profiles/high-capacity-4c8g.env.example bash scripts/install.sh
+
+# Multi-instance HA (raise memory limits first; see deploy/profiles/README.md)
+cp profiles/nginx-ha.conf.example profiles/nginx-ha.conf
+docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
+```
+
+### Option C: Low-spec 1C2G preset
 
 ```bash
 cd deploy
 ENV_EXAMPLE=profiles/low-spec-1c2g.env.example bash scripts/install.sh
 ```
 
-### Option C: Build the Go binary from source
+### Option D: Build the Go binary from source
 
 ```bash
 # PostgreSQL 16 must already be reachable
@@ -317,7 +364,7 @@ Local PostgreSQL history is **not** an external sink. Enable it on the product. 
 | **[docs/USAGE.md](docs/USAGE.md)** | First-time operators: install, configure, register devices, send telemetry, verify storage |
 | [docs/deployment-and-operations-guide.md](docs/deployment-and-operations-guide.md) | Production deploy, HA, backup, certificates, acceptance checks |
 | [docs/stress-test-and-capacity-report.md](docs/stress-test-and-capacity-report.md) | Measured capacity on 1C2G and 4C8G hosts |
-| [deploy/profiles/README.md](deploy/profiles/README.md) | TimescaleDB, MySQL, InfluxDB, Nginx HA, low-spec presets |
+| [deploy/profiles/README.md](deploy/profiles/README.md) | Minimal Standalone defaults, TimescaleDB, 4C8G, Nginx HA, 1C2G presets |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and production hardening |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local checks and pull-request expectations |
 

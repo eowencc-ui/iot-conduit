@@ -1,8 +1,10 @@
-# IoT-Hub v2.2.1 Core & Multi-Profile Compose Stack (Product-Level Local PG + 3-Mode Storage-as-a-Sink)
-# Default 2-container stack:
-#   - iot-hub (iot-hub:v2.2.1): 17-protocol gateway, bounded shadow+trace, product-level local PG checkbox + 9 external Outbox targets
-#   - postgres (postgres:16.8-alpine): lightweight metadata, Device Shadow, self-cleaning Outbox, per-product local PG wide tables
-# Optional profiles: timescaledb, mysql-full, influx-opt
+# IoT Conduit v2.2.1 Compose stack
+# Default Quick Start (minimal standalone, 2 containers, no extra plugins):
+#   - iot-hub (iot-hub:v2.2.1): embedded MQTT broker + multi-protocol ingest, shadow, local PG, Outbox
+#   - postgres (postgres:16.8-alpine): metadata, device shadow, wide tables, sys_outbox
+# Sized by deploy/.env.example for a 2 vCPU / 4 GiB single node.
+# Optional profiles (disabled unless requested): timescaledb, mysql-full, influx-opt
+# Scale-out overlays: profiles/multi-instance.yml + profiles/nginx-ha.yml
 
 services:
   postgres:
@@ -18,20 +20,20 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - pg_data:/var/lib/postgresql/data
-    mem_limit: ${PG_MEM_LIMIT:-2560m}
-    shm_size: ${PG_SHM_SIZE:-256m}
+    mem_limit: ${PG_MEM_LIMIT:-1536m}
+    shm_size: ${PG_SHM_SIZE:-128m}
     command:
       - "postgres"
       - "-c"
-      - "shared_buffers=${PG_SHARED_BUFFERS:-768MB}"
+      - "shared_buffers=${PG_SHARED_BUFFERS:-384MB}"
       - "-c"
-      - "work_mem=${PG_WORK_MEM:-16MB}"
+      - "work_mem=${PG_WORK_MEM:-8MB}"
       - "-c"
-      - "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-2GB}"
+      - "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}"
       - "-c"
-      - "max_wal_size=${PG_MAX_WAL_SIZE:-2GB}"
+      - "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}"
       - "-c"
-      - "max_connections=${PG_MAX_CONNECTIONS:-100}"
+      - "max_connections=${PG_MAX_CONNECTIONS:-80}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-iothub} -d ${PG_DB:-iot_hub}"]
       interval: 5s
@@ -66,7 +68,7 @@ services:
       IOT_BUSINESS_ACK_BATCH_WINDOW: ${IOT_BUSINESS_ACK_BATCH_WINDOW:-50ms}
       IOT_BUSINESS_ACK_MAX_BATCH: ${IOT_BUSINESS_ACK_MAX_BATCH:-100}
       IOT_BUSINESS_ACK_QOS: ${IOT_BUSINESS_ACK_QOS:-0}
-      GOMEMLIMIT: ${IOT_HUB_GOMEMLIMIT:-1700MiB}
+      GOMEMLIMIT: ${IOT_HUB_GOMEMLIMIT:-800MiB}
     ports:
       - "${MQTT_PORT_BIND:-1883}:1883"
       - "${MQTTS_PORT_BIND:-8883}:8883"
@@ -84,7 +86,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    mem_limit: ${IOT_HUB_MEM_LIMIT:-2g}
+    mem_limit: ${IOT_HUB_MEM_LIMIT:-1g}
     cap_drop:
       - ALL
     security_opt:
@@ -107,9 +109,11 @@ services:
       - default
       - backend-db-net
 
-  # ---- Optional Profiles (v2.2-phase2, disabled by default) ----
+  # ---- Optional profiles (disabled unless --profile is passed) ----
 
-  # TimescaleDB 2.18+ Hypertable Profile (NOTE: TimescaleDB TSL compression/retention is for private self-hosted deployments only)
+  # TimescaleDB 2.18+ hypertable profile. Start with:
+  #   bash scripts/install.sh --profile timescaledb
+  # NOTE: TimescaleDB TSL compression/retention is for private self-hosted deployments only.
   timescaledb:
     image: timescale/timescaledb:2.18.2-pg16
     container_name: ${TSDB_CONTAINER:-iot-hub-timescaledb}
@@ -124,20 +128,20 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - tsdb_data:/var/lib/postgresql/data
-    mem_limit: ${TSDB_MEM_LIMIT:-2560m}
-    shm_size: ${TSDB_SHM_SIZE:-${PG_SHM_SIZE:-256m}}
+    mem_limit: ${TSDB_MEM_LIMIT:-1536m}
+    shm_size: ${TSDB_SHM_SIZE:-${PG_SHM_SIZE:-128m}}
     command:
       - "postgres"
       - "-c"
-      - "shared_buffers=${TSDB_SHARED_BUFFERS:-${PG_SHARED_BUFFERS:-768MB}}"
+      - "shared_buffers=${TSDB_SHARED_BUFFERS:-${PG_SHARED_BUFFERS:-384MB}}"
       - "-c"
-      - "work_mem=${TSDB_WORK_MEM:-${PG_WORK_MEM:-16MB}}"
+      - "work_mem=${TSDB_WORK_MEM:-${PG_WORK_MEM:-8MB}}"
       - "-c"
-      - "effective_cache_size=${TSDB_EFFECTIVE_CACHE_SIZE:-${PG_EFFECTIVE_CACHE_SIZE:-2GB}}"
+      - "effective_cache_size=${TSDB_EFFECTIVE_CACHE_SIZE:-${PG_EFFECTIVE_CACHE_SIZE:-1GB}}"
       - "-c"
-      - "max_wal_size=${TSDB_MAX_WAL_SIZE:-${PG_MAX_WAL_SIZE:-2GB}}"
+      - "max_wal_size=${TSDB_MAX_WAL_SIZE:-${PG_MAX_WAL_SIZE:-1GB}}"
       - "-c"
-      - "max_connections=${TSDB_MAX_CONNECTIONS:-${PG_MAX_CONNECTIONS:-100}}"
+      - "max_connections=${TSDB_MAX_CONNECTIONS:-${PG_MAX_CONNECTIONS:-80}}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-iothub} -d ${PG_DB:-iot_hub}"]
       interval: 10s

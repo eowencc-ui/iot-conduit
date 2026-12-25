@@ -32,7 +32,7 @@ For production topology, HA, backup, and certificate rotation, continue with the
 - Docker Engine 24 or newer
 - Docker Compose v2 (`docker compose version`)
 - `openssl` and `curl`
-- 2 GiB RAM minimum for a lab; 4 GiB+ recommended if you also run optional profiles
+- 2 vCPU / 4 GiB RAM for the default Minimal Standalone stack; 2 GiB hosts should use the 1C2G preset
 
 ### Source path
 
@@ -59,7 +59,16 @@ Default listen addresses from `internal/config/config.go`:
 
 ## 2. Install and start
 
-### 2.1 Docker Compose (recommended)
+IoT Conduit has two deployment modes on `main`:
+
+| Mode | Default? | Command | Result |
+| :--- | :--- | :--- | :--- |
+| **Minimal Standalone** | Yes | `bash scripts/install.sh` | 2 containers: `iot-hub` + plain PostgreSQL 16 |
+| **TimescaleDB / Scale-Out** | No | `bash scripts/install.sh --profile timescaledb` or the HA overlays | Hypertables, compression, retention, or multi-instance HA |
+
+The default path is the recommended starting point for most single-node, edge, and on-prem installs. It uses the embedded MQTT broker and needs no extra plugin images.
+
+### 2.1 Minimal Standalone (default)
 
 ```bash
 git clone https://github.com/eowencc-ui/iot-conduit.git
@@ -72,9 +81,21 @@ What `install.sh` does:
 
 1. Creates `deploy/.env` from `.env.example` if needed and replaces `change_me_*` placeholders with random secrets.
 2. Generates `deploy/certs/` if certificates are missing.
-3. Starts the two-container stack: `iot-hub` and `postgres:16.8-alpine`.
+3. Starts only `iot-hub` and `postgres:16.8-alpine`.
 4. Waits for PostgreSQL and `iot-hub --healthcheck`.
 5. Creates or updates the read-only role `iot_reader`.
+
+After `.env` and certificates exist, the same default stack is:
+
+```bash
+cd deploy
+docker compose up -d --build
+docker compose ps
+```
+
+`docker compose ps` should list exactly two services: `iot-hub` and `postgres`.
+
+The default `.env.example` is sized for a 2 vCPU / 4 GiB host (`IOT_HUB_MEM_LIMIT=1g`, `PG_MEM_LIMIT=1536m`, `IOT_TIMESCALE_ENABLED=false`, `IOT_CLUSTER_SYNC_ENABLED=false`).
 
 On a 1 vCPU / 2 GiB host:
 
@@ -83,12 +104,60 @@ cd deploy
 ENV_EXAMPLE=profiles/low-spec-1c2g.env.example bash scripts/install.sh
 ```
 
-Optional TimescaleDB profile:
+On a 4 vCPU / 8 GiB host that still wants plain PostgreSQL:
+
+```bash
+cd deploy
+ENV_EXAMPLE=profiles/high-capacity-4c8g.env.example bash scripts/install.sh
+```
+
+### 2.2 TimescaleDB / Scale-Out (opt-in)
+
+Use this only when you need hypertable compression, retention, or more than one gateway replica.
+
+Fresh TimescaleDB install:
 
 ```bash
 cd deploy
 bash scripts/install.sh --profile timescaledb
 ```
+
+That command writes `IOT_PG_DSN` to `@timescaledb:5432`, sets `IOT_TIMESCALE_ENABLED=true`, skips the vanilla `postgres` container, and starts `timescaledb` plus `iot-hub`.
+
+If you start Compose by hand, use the same skip:
+
+```bash
+docker compose --profile timescaledb up -d --no-deps timescaledb iot-hub
+```
+
+A bare `docker compose --profile timescaledb up -d` also starts the unused vanilla `postgres` service, because that service is not behind a profile.
+
+Upgrade an existing Minimal Standalone database:
+
+```bash
+cd deploy
+bash scripts/backup.sh
+docker compose down
+
+# Edit .env:
+#   IOT_PG_DSN=postgres://iothub:<PG_PASSWORD>@timescaledb:5432/iot_hub?sslmode=disable
+#   IOT_TIMESCALE_ENABLED=true
+# install.sh refuses --profile timescaledb while the DSN still contains @postgres:
+
+bash scripts/install.sh --profile timescaledb
+bash scripts/restore.sh --force backups/<your-backup>.sql.gz
+```
+
+Multi-instance HA is a separate overlay. Raise memory limits first, then:
+
+```bash
+cd deploy
+cp profiles/nginx-ha.conf.example profiles/nginx-ha.conf
+# Set IOT_TRUSTED_PROXIES in .env
+docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
+```
+
+See [deploy/profiles/README.md](../deploy/profiles/README.md) for HA port mapping and TimescaleDB license notes.
 
 Confirm health:
 
@@ -142,8 +211,10 @@ Configuration is environment-driven. There is no separate YAML config file. Comp
 
 | File | Role |
 | :--- | :--- |
-| `deploy/.env.example` | 4C8G-oriented Compose template. Copy to `.env` or let `install.sh` do it. |
+| `deploy/.env.example` | Default Minimal Standalone template for a 2 vCPU / 4 GiB host. Copy to `.env` or let `install.sh` do it. |
 | `deploy/profiles/low-spec-1c2g.env.example` | Memory and pool settings for 1 vCPU / 2 GiB. |
+| `deploy/profiles/high-capacity-4c8g.env.example` | Higher limits for a 4 vCPU / 8 GiB single node. |
+| `deploy/docker-compose.yml` | Default two-container stack. TimescaleDB, MySQL, and InfluxDB stay behind profiles. |
 | `deploy/.env` | Local secrets. Git-ignored. Mode `0600`. |
 | `internal/config/config.go` | Authoritative loader, defaults, and validation. |
 
@@ -161,12 +232,12 @@ Configuration is environment-driven. There is no separate YAML config file. Comp
 | `IOT_ADMIN_API_TOKEN` | empty | placeholder | Bearer / `X-API-Key` for admin REST. |
 | `IOT_READONLY_API_TOKEN` | empty | placeholder | Token for `/api/v1/readonly/*`. |
 | `IOT_MASTER_KEY` | empty | placeholder | Seals device secrets and sink credentials. |
-| `IOT_TIMESCALE_ENABLED` | `auto` | `auto` | `auto`, `true`, or `false`. |
+| `IOT_TIMESCALE_ENABLED` | `auto` | `false` | Default Compose template keeps TimescaleDB off. Use `true` only with the TimescaleDB profile. |
 | `IOT_ALLOW_LOOPBACK_SINKS` | `false` | `false` | Keep `false` in production. SSRF guard. |
 | `IOT_BUSINESS_ACK_ENABLED` | `false` | `false` | Global commit-bound ACK toggle. |
-| `IOT_CLUSTER_SYNC_ENABLED` | `true` | `true` | PostgreSQL `LISTEN/NOTIFY` fan-out. |
-| `IOT_INGEST_WORKERS` | `4` | `8` | Clamped to `1..16`. |
-| `IOT_PG_MAX_CONNS` | `32` | `32` | PostgreSQL pool size. |
+| `IOT_CLUSTER_SYNC_ENABLED` | `true` | `false` | Off on the default standalone template. HA overlays turn it on. |
+| `IOT_INGEST_WORKERS` | `4` | `4` | Clamped to `1..16`. The 4C8G preset raises this to `8`. |
+| `IOT_PG_MAX_CONNS` | `32` | `20` | PostgreSQL pool size for the 2C4G default. |
 | `IOT_OUTBOX_DELIVERED_RETENTION` | `24h` | `24h` | Delivered Outbox rows older than this are cleaned. |
 | `IOT_LOG_LEVEL` | `info` | `info` | `debug`, `info`, `warn`, `error`. |
 
@@ -591,6 +662,7 @@ Then re-run `bash scripts/smoke-check.sh`.
 
 ## Next steps
 
+- Stay on Minimal Standalone unless you need TimescaleDB compression or multi-instance HA.
 - Tune memory and pool settings with [deploy/profiles/README.md](../deploy/profiles/README.md).
 - Follow the production checklist in [SECURITY.md](../SECURITY.md).
 - Read [deployment-and-operations-guide.md](deployment-and-operations-guide.md) before exposing ports beyond a lab network.
