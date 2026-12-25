@@ -1,10 +1,10 @@
 # IoT Conduit v2.2.1 Deployment and Operations Guide
 
-> **Applicable Version**: `iot-hub:v2.2.1` (Phase 2 expansion and clustering delivery release; upgraded from `v2.2.0` with traceable build version metadata, console polling diff-gating, DLQ payload modal inspection, and field acceptance specifications for the two core business chains)
+> **Applicable Version**: `iot-hub:v2.2.1` on `main`. The default install is Minimal Standalone (`iot-hub` + plain PostgreSQL 16). TimescaleDB and HA are opt-in.
 >
 > **Core Component Naming**: The project is branded **IoT Conduit**, with `iot-hub` as the core Go binary, Docker service, and image name (`iot-hub:v2.2.1`).
 >
-> **Security Red Line**: This document is a Git-tracked operations guide. **Never commit real production passwords, API tokens, master keys (`IOT_MASTER_KEY`), or SSH credentials.** Keep environment-specific credentials in a local file ignored by `.gitignore` (matching `*.local.md`), and treat `/opt/iot-hub-p2/deploy/.env` (mode `600`) on the production host as the source of truth.
+> **Security Red Line**: This document is a Git-tracked operations guide. **Never commit real production passwords, API tokens, master keys (`IOT_MASTER_KEY`), or SSH credentials.** Keep environment-specific credentials in a local file ignored by `.gitignore` (matching `*.local.md`), and treat `deploy/.env` (mode `600`) on the host as the source of truth.
 >
 > **Related Documentation**: [README](../README.md) | [Stress Test and Capacity Report](stress-test-and-capacity-report.md)
 
@@ -14,11 +14,11 @@
 
 ### 1.1 Version and Branch Positioning
 
-| Version / Tag | Git Branch | Server Deploy Dir | Data Volume / Image | Role and Rollback Strategy |
-| :--- | :--- | :--- | :--- | :--- |
-| **`v2.2.1` (Phase 2 traceable release, succeeds `v2.2.0`)** | `v2.2-phase2` | `/opt/iot-hub-p2` | `iot-hub:v2.2.1` / `iothub-p2_pg_data` | **Current recommended production release**: uses the **TimescaleDB 2.18.2 + embedded MIT `mochi-mqtt` golden two-container stack** and **Nginx L4/L7 full-protocol dual-replica cluster** (synced via PG `LISTEN/NOTIFY`; external `emqx/nanomq:0.22.8` has been completely removed from deliverables). Supports custom table names / `column_name` mapping, `-ldflags` build metadata (`version`/`git_commit`/`build_time`), console polling diff-gate, DLQ payload modal, and dual business-chain acceptance standards. |
-| **`v2.1.0` (Phase 1 frozen baseline)** | `v2-storage-as-sink` | `/opt/iot-hub` | `iot-hub:v2.1.0` / `deploy_pg_data` | **Frozen rollback stack**: preserved untouched for fast, lossless rollback via `/opt/iot-hub-switch.sh`. |
-| `v1.0-core` (initial archive) | `v1-pg-default-store` / `main` | -- | -- | Historical store-everything-by-default architecture archived; legacy `iot-gateway/` is archived under `archive/v1-iot-gateway/` (never use for new production deployments). |
+| Version / Tag | Git Branch | Default stack | Role |
+| :--- | :--- | :--- | :--- |
+| **`v2.2.1` (current)** | `main` | **Minimal Standalone**: `iot-hub:v2.2.1` + `postgres:16.8-alpine` | Recommended starting point for single-node, edge, and on-prem installs. Embedded MQTT, plain PostgreSQL 16, no extra plugins. |
+| TimescaleDB / HA | `main` (opt-in) | `--profile timescaledb` and/or Nginx dual-replica overlays | Use only when you need hypertable compression, retention, or multi-instance gateway HA. |
+| Earlier tags | historical | -- | Keep older images only for rollback drills. New installs should use `v2.2.1` on `main`. |
 
 ### 1.2 Storage-as-a-Sink Core Data Flow
 
@@ -46,8 +46,9 @@ Suitable for standard cloud servers (e.g., Ubuntu 22.04/24.04 or Debian 12). Run
 
 #### Step-by-Step Commands
 ```bash
-# 1. Enter the deploy directory (example: Phase 2 production path /opt/iot-hub-p2/deploy)
-cd /opt/iot-hub-p2/deploy
+# 1. Enter the deploy directory from a source clone.
+#    Offline bundles extract to iot-hub-offline/ and already contain scripts/ at the top level.
+cd deploy
 
 # 2. Optional: build iot-hub:v2.2.1 from source with traceable version metadata
 docker compose build \
@@ -84,7 +85,7 @@ docker exec -e "PGPASSWORD=${PG_READER_PASS}" iot-hub-postgres \
 
 ### Option B: Fully Air-Gapped Offline Bundle Deployment
 
-Designed for completely isolated customer data centers with zero internet access. Every component (Go binary, frontend assets, PostgreSQL / TimescaleDB / Nginx HA images) operates with zero external network validation.
+Designed for completely isolated air-gapped sites with zero internet access. Every component (Go binary, frontend assets, PostgreSQL / TimescaleDB / Nginx HA images) operates with zero external network validation.
 
 #### 1. Package on an Online Build Host (`build-offline.sh`)
 ```bash
@@ -107,7 +108,7 @@ Artifacts are written to `dist/` (at release packaging time, `build-offline.sh` 
 
 #### 2. Install on the Air-Gapped Target Host (`install.sh`)
 ```bash
-# 1. Transfer the tarball and checksum file to the target host (e.g., /opt/iot-hub-p2/) and verify integrity
+# 1. Transfer the tarball and checksum file to the target host (for example /opt/iot-conduit/) and verify integrity
 sha256sum -c iot-hub-v2.2.1-offline.tar.gz.sha256
 
 # 2. Extract and run one-click install + offline smoke check
@@ -152,7 +153,7 @@ Configure in `.env`:
 
 #### Step-by-Step Commands
 ```bash
-cd /opt/iot-hub-p2/deploy
+cd deploy
 
 # 1. Fresh one-click TimescaleDB 2.18.2 deployment (configures DSN, skips vanilla postgres, initializes iot_reader)
 bash scripts/install.sh --profile timescaledb
@@ -194,12 +195,12 @@ Designed for high-concurrency MQTT/HTTP device fleets requiring horizontal `iot-
 - **Stage 2 DTU Post-Commit Business ACK (`internal/source/business_ack.go`)**: For industrial DTUs that lack MQTT QoS 2 or require "storage-committed confirmation" semantics, Stage 2 business ACKs can be opted in per product (`business_ack_enabled=true`, default `false` for legacy compatibility) or globally via `.env` (`IOT_BUSINESS_ACK_ENABLED=true` / `IOT_BUSINESS_ACK_PRODUCTS`):
   - **1-Hop Commit-Bound Semantics**: Only after an uplink message containing `msg_id` commits to PG or enqueues into `sys_outbox` does `BusinessAckDispatcher` (bounded non-blocking queue `cap=4096`) micro-batch by `(device_id, reply_topic)` (`IOT_BUSINESS_ACK_BATCH_WINDOW=50ms`, `0` sends immediately; `IOT_BUSINESS_ACK_MAX_BATCH=100`; `IOT_BUSINESS_ACK_QOS=0|1`) and publish a JSON ACK (**Aliyun `/sys/...`, OneNET `$sys/...`, and Huawei `$oc/...` always send immediate 1:1 replies with `id`/`code:200`**). `EmbeddedMQTTSource` sets `InlineClient: true` to bypass auth/ingest for internal ACKs while blocking external devices from spoofing reply topics.
 - **Memory Guardrails and HA SPOF Boundaries (Delivery Scope)**:
-  1. **OOM Guard and PG Pool Budget**: `multi-instance.yml` gives `iot-hub-2` the same `mem_limit: 2g` + `GOMEMLIMIT=1700MiB` as the primary replica. `IOT_CLUSTER_PG_MAX_CONNS` (default `20` per replica) keeps total connections within budget (`2 x 20 + LISTEN/NOTIFY <= PG max_connections=100`).
+  1. **OOM Guard and PG Pool Budget**: Apply `profiles/high-capacity-4c8g.env.example` (or equivalent limits) before enabling HA. `multi-instance.yml` then gives each replica the configured hub memory limit. `IOT_CLUSTER_PG_MAX_CONNS` (default `20` per replica) keeps total connections within budget (`2 x 20 + LISTEN/NOTIFY <= PG max_connections`).
   2. **Single Point of Failure (SPOF) Boundaries**: `multi-instance.yml` + `nginx-ha.yml` deliver **dual-replica Hub failover**. In the single-host Compose layout, **`nginx-ha` (single reverse proxy; put a cloud SLB / Keepalived VIP in front for multi-node HA)** and **`postgres` / `timescaledb` (single DB node; point `IOT_PG_DSN` at an external primary/standby or Patroni PostgreSQL cluster for DB HA)** remain single-instance boundaries.
   3. **Replica-Local Views**: The cluster bus synchronizes metadata, rules, kicks, sessions, and TLS reloads; the in-memory last-20 trace buffer is replica-local, and Overview aggregates dual-replica status via `sys_runtime_meta`.
 
 #### Prerequisites and Key `.env` Settings
-Verify or update these settings in `deploy/.env` (`install.sh` generates all secrets):
+Start from `profiles/high-capacity-4c8g.env.example` before enabling HA. Verify or update these settings in `deploy/.env` (`install.sh` generates all secrets):
 ```dotenv
 IOT_MQTT_MODE=embedded
 IOT_HUB_MEM_LIMIT=2g
@@ -220,7 +221,7 @@ IOT_DEVICE_OFFLINE_TIMEOUT=2m
 Use the conflict-free `profiles/nginx-ha.yml` overlay (remaps all 10 direct ports of `iot-hub` to `127.0.0.1:11883/:18883/:18083/:18088/:18090/:18443/:19001/:19002/:16207/:12101` and `iot-hub-2` to `127.0.0.1:21883/:28883/:28083/:28088/:28090/:28443/:29001/:29002/:26207/:22101`, letting `nginx:1.27.5-alpine` own all external ports):
 
 ```bash
-cd /opt/iot-hub-p2/deploy
+cd deploy
 
 # Start PostgreSQL + iot-hub + iot-hub-2 + Nginx HA (zero port conflicts; append --profile timescaledb for TSDB)
 docker compose \
@@ -251,7 +252,7 @@ For local development workstations (Windows / macOS / Linux, without local Go or
    ```bash
    cp deploy/.env.deploy.example deploy/.env.deploy
    chmod 600 deploy/.env.deploy
-   # Fill in DEPLOY_HOST / DEPLOY_USER / DEPLOY_PASSWORD (or DEPLOY_SSH_KEY), DEPLOY_REMOTE_DIR=/opt/iot-hub-p2, etc.
+   # Fill in DEPLOY_HOST / DEPLOY_USER / DEPLOY_PASSWORD (or DEPLOY_SSH_KEY), DEPLOY_REMOTE_DIR=/opt/iot-conduit, etc.
    ```
 2. **Common pipeline commands** (requires `python3` and `paramiko`: `pip install paramiko`):
    ```bash
@@ -279,7 +280,7 @@ For local development workstations (Windows / macOS / Linux, without local Go or
 | :--- | :--- | :--- | :--- |
 | **Ultra-Light 1C2G** (`<= 1,000` devices) | `1 vCPU / 2 GiB RAM / 20~40 GiB SSD` | **Phase 2 `v2.2.1` + Vanilla PG 16 (Option A + `profiles/low-spec-1c2g.env.example`)**<br>1C isolated benchmark: 1,000 MQTT @ 1s steady **`999.83 pps`** (P99 **`13.71ms`**), 1,000 MQTT @ 200ms **`4,998.23 pps`**, mixed **`13,827 r/s`** (MQTT `997.99` + HTTP `12,828.80`), **`0` OOM / 100% persisted** | `IOT_HUB_MEM_LIMIT=640m`, `IOT_HUB_GOMEMLIMIT=520MiB`, `PG_MEM_LIMIT=896m` (`PG_SHM_SIZE=128m`, `PG_SHARED_BUFFERS=256MB`, `PG_WORK_MEM=4MB`, `PG_EFFECTIVE_CACHE_SIZE=640MB`, `PG_MAX_WAL_SIZE=512MB`, `PG_MAX_CONNECTIONS=60`), `IOT_MQTT_MODE=embedded`, `IOT_CLUSTER_SYNC_ENABLED=false`, `IOT_TIMESCALE_ENABLED=false`, `IOT_INGEST_WORKERS=2`, `IOT_BATCH_SIZE=200`, `IOT_FLUSH_INTERVAL=100ms`, `IOT_PG_MAX_CONNS=12`, `IOT_INGEST_QUEUE_SIZE=4096`, `IOT_OUTBOX_WORKERS_PER_SINK=1` (see Section 2.6.1) |
 | **Small Starter / Edge (default Quick Start)** | 2 vCPU / 4 GiB RAM / 40 GiB SSD | **Minimal Standalone**: Option A (two-container) or Option B (offline bundle) | `IOT_HUB_MEM_LIMIT=1g`, `PG_MEM_LIMIT=1536m`, `IOT_PG_MAX_CONNS=20`, `IOT_TIMESCALE_ENABLED=false`, `IOT_CLUSTER_SYNC_ENABLED=false` |
-| **Medium Production 4C8G Golden Stack** (steady 2,000 / limit 3,000 devices; batch **21k~23.8k pts/s**, strong consistency, 0 drops) | 4 vCPU / 8 GiB RAM / 40~100+ GiB SSD | Option C (**Embedded MQTT + TimescaleDB 2.18.2**, measured compression **-72.3%**: `1.57 GiB -> 436 MiB`) | `IOT_HUB_MEM_LIMIT=2g`, `IOT_HUB_GOMEMLIMIT=1700MiB`, `TSDB_MEM_LIMIT=2560m` (`shm=256m`, `shared_buffers=768MB`, `work_mem=16MB`, `effective_cache_size=2GB`, `max_wal_size=2GB`), `IOT_INGEST_WORKERS=8`, `IOT_BATCH_SIZE=500`, `IOT_FLUSH_INTERVAL=50ms`, `IOT_PG_MAX_CONNS=32`, `IOT_INGEST_QUEUE_SIZE=16384`; for existing million-row tables migrating to hypertables, set `IOT_TIMESCALE_INIT_TIMEOUT=5m` |
+| **High-capacity 4C8G (opt-in preset)** (steady 2,000 / limit 3,000 devices; batch **21k~23.8k pts/s**, strong consistency, 0 drops) | 4 vCPU / 8 GiB RAM / 40~100+ GiB SSD | `profiles/high-capacity-4c8g.env.example`, optionally plus Option C TimescaleDB (measured compression **-72.3%**: `1.57 GiB -> 436 MiB`) | `IOT_HUB_MEM_LIMIT=2g`, `IOT_HUB_GOMEMLIMIT=1700MiB`, `TSDB_MEM_LIMIT=2560m` (`shm=256m`, `shared_buffers=768MB`, `work_mem=16MB`, `effective_cache_size=2GB`, `max_wal_size=2GB`), `IOT_INGEST_WORKERS=8`, `IOT_BATCH_SIZE=500`, `IOT_FLUSH_INTERVAL=50ms`, `IOT_PG_MAX_CONNS=32`, `IOT_INGEST_QUEUE_SIZE=16384`; for existing million-row tables migrating to hypertables, set `IOT_TIMESCALE_INIT_TIMEOUT=5m` |
 | **Large HA Dedicated Cluster** (30,000~50,000 online; strong consistency **70k~100k pts/s** / peak **120k~150k pts/s**; 10~22B points retained) | 3 nodes: `2x Gateway 8C16G` + `1x DB 16C32G / 1~2T NVMe SSD` | Option D (active-active `nginx-ha.yml` / L4 LB + dedicated TimescaleDB 2.18.2 node) | Per-gateway `IOT_CLUSTER_PG_MAX_CONNS=40~50` (budget: `replicas x IOT_CLUSTER_PG_MAX_CONNS + 20 <= PG max_connections`); DB: `shared_buffers=8GB`, `effective_cache_size=24GB`, `max_wal_size=8GB~16GB` |
 
 #### 2.6.1 1C2G Low-Spec (`<= 1,000` Devices): Phase 1 vs Phase 2 Selection and Parameters
@@ -307,7 +308,7 @@ On strictly isolated single-core hardware (`cpuset="3"`, `hub=640m / GOMEMLIMIT=
 
 - **1C2G One-Click Install and `.env` Override Template**:
   ```bash
-  cd /opt/iot-hub-p2/deploy
+  cd deploy
   ENV_EXAMPLE=profiles/low-spec-1c2g.env.example bash scripts/install.sh
   ```
   Manual override block for an existing `.env` (matches parameterized `PG_*` vars in `deploy/docker-compose.yml` and `profiles/low-spec-1c2g.env.example`):
@@ -332,7 +333,7 @@ On strictly isolated single-core hardware (`cpuset="3"`, `hub=640m / GOMEMLIMIT=
   IOT_OUTBOX_WORKERS_PER_SINK=1
   ```
 
-> **Why NanoMQ `0.22.8` Was Removed from Phase 2 Deliverables**: Round 3 benchmarks showed NanoMQ `0.22.8` with `http_auth` webhook enabled opens a short-lived HTTP POST for every `PUBLISH`, exhausting Linux's default `28,231` ephemeral ports with `TIME_WAIT` sockets and causing disconnects and 2-Hop message loss (see [Stress Test and Capacity Report](stress-test-and-capacity-report.md)). `v2.2.1` therefore removes `emqx/nanomq:0.22.8` and the `ext-broker` profile: single-host deployments use the **Embedded MQTT + TimescaleDB golden 2-container stack**, and multi-instance HA uses **Nginx L4/L7 + dual-replica Embedded MQTT**.
+> **Why NanoMQ `0.22.8` Was Removed from Phase 2 Deliverables**: Round 3 benchmarks showed NanoMQ `0.22.8` with `http_auth` webhook enabled opens a short-lived HTTP POST for every `PUBLISH`, exhausting Linux's default `28,231` ephemeral ports with `TIME_WAIT` sockets and causing disconnects and 2-Hop message loss (see [Stress Test and Capacity Report](stress-test-and-capacity-report.md)). `v2.2.1` therefore removes `emqx/nanomq:0.22.8` and the `ext-broker` profile: the default single-host deployment is **Minimal Standalone** (`iot-hub` + plain PostgreSQL 16 with embedded MQTT). TimescaleDB is opt-in, and multi-instance HA uses **Nginx L4/L7 + dual-replica embedded MQTT**.
 
 ---
 
@@ -357,49 +358,52 @@ On strictly isolated single-core hardware (`cpuset="3"`, `hub=640m / GOMEMLIMIT=
 
 ## 4. Accounts, Credentials, and Key Management Inventory
 
-> **Security Note**: This table lists only variable names, default roles, and safe local inspection commands. Real secrets are randomly generated at deploy time into `/opt/iot-hub-p2/deploy/.env` (mode `600`). Maintain any environment-specific inventory exclusively in a gitignored local file (`*.local.md`).
+> **Security Note**: This table lists only variable names, default roles, and safe local inspection commands. Real secrets are randomly generated at deploy time into `deploy/.env` (mode `600`). Maintain any environment-specific inventory exclusively in a gitignored local file (`*.local.md`).
 
 | Component / System | Account / Identifier | Source (`.env` Variable) | Privilege Boundary and Purpose | Safe Inspection Command (on Authorized Host Only) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Web Ops Console** | `IOT_ADMIN_USER` (default `admin`) | `IOT_ADMIN_USER` / `IOT_ADMIN_PASSWORD` | Login to `:8088` console (cookie sessions protected by `sys_runtime_meta.admin_session_epoch` and same-origin CSRF) | `grep -E '^IOT_ADMIN_(USER\|PASSWORD)=' /opt/iot-hub-p2/deploy/.env` |
-| **Admin API Token** | Bearer Token | `IOT_ADMIN_API_TOKEN` | Access to `/api/v1/admin/*` management write endpoints and automated acceptance | `grep -E '^IOT_ADMIN_API_TOKEN=' /opt/iot-hub-p2/deploy/.env` |
-| **Readonly API Token** | Header `X-Readonly-Token` | `IOT_READONLY_API_TOKEN` | Access to `/api/v1/readonly/{tables,query}` read-only queries (no write permissions) | `grep -E '^IOT_READONLY_API_TOKEN=' /opt/iot-hub-p2/deploy/.env` |
-| **PostgreSQL Admin** | `PG_USER` (default `iothub`) | `PG_USER` / `PG_PASSWORD` / `IOT_PG_DSN` | Read/write on `iot_hub`, DDL migrations, backup/restore (`127.0.0.1:5432` only) | `grep -E '^(PG_USER\|PG_PASSWORD\|IOT_PG_DSN)=' /opt/iot-hub-p2/deploy/.env` |
-| **PostgreSQL Read-Only** | `IOT_READONLY_PG_USER` (default `iot_reader`) | `IOT_READONLY_PG_USER` / `IOT_READONLY_PG_PASSWORD` | `SELECT` only on enabled wide tables and `v_*` views; **all 11 `sys_*` tables explicitly revoked** (incl. `sys_devices`, `sys_runtime_meta`) | `grep -E '^IOT_READONLY_PG_' /opt/iot-hub-p2/deploy/.env` |
-| **TimescaleDB Instance** | `PG_USER` (default `iothub`) | Same as PG, bound to `TSDB_BIND` (default `127.0.0.1:5433`) | Used with `--profile timescaledb`; DSN hostname must be `timescaledb:5432` | `grep -E '^(TSDB_BIND\|IOT_TIMESCALE_)' /opt/iot-hub-p2/deploy/.env` |
-| **MySQL Compat (`mysql-full`)** | `root` | `MYSQL_ROOT_PASSWORD` / `MYSQL_DATABASE` | `--profile mysql-full` only; tests `mysql_compat` forwarding | `grep -E '^MYSQL_' /opt/iot-hub-p2/deploy/.env` |
-| **InfluxDB 2.7 (`influx-opt`)** | `INFLUX_USER` (default `admin`) | `INFLUX_USER` / `INFLUX_PASSWORD` / `INFLUX_TOKEN` | `--profile influx-opt` only; tests `influx_optional` sidecar writes | `grep -E '^INFLUX_' /opt/iot-hub-p2/deploy/.env` |
-| **Master Key (Local KMS)** | `IOT_MASTER_KEY` | `IOT_MASTER_KEY` (64 hex chars / 32 bytes) | AES-256-GCM encryption for `sys_devices` secrets and `sys_sinks` credentials. **Losing it makes existing encrypted secrets unrecoverable -- back up offline encrypted.** | `grep -E '^IOT_MASTER_KEY=' /opt/iot-hub-p2/deploy/.env` |
-| **Host SSH and TLS Certs** | `root` (SSH key recommended) | Local `~/.ssh/config` and untracked `deploy/.env.deploy` | Host operations and `deploy/certs/` (`ca.key`/`ca.crt`/`server.key`/`server.crt`, private key owned by `10001:10001` mode `600`) | `ls -la /opt/iot-hub-p2/deploy/certs/` |
+| **Web Ops Console** | `IOT_ADMIN_USER` (default `admin`) | `IOT_ADMIN_USER` / `IOT_ADMIN_PASSWORD` | Login to `:8088` console (cookie sessions protected by `sys_runtime_meta.admin_session_epoch` and same-origin CSRF) | `grep -E '^IOT_ADMIN_(USER\|PASSWORD)=' deploy/.env` |
+| **Admin API Token** | Bearer Token | `IOT_ADMIN_API_TOKEN` | Access to `/api/v1/admin/*` management write endpoints and automated acceptance | `grep -E '^IOT_ADMIN_API_TOKEN=' deploy/.env` |
+| **Readonly API Token** | Header `X-Readonly-Token` | `IOT_READONLY_API_TOKEN` | Access to `/api/v1/readonly/{tables,query}` read-only queries (no write permissions) | `grep -E '^IOT_READONLY_API_TOKEN=' deploy/.env` |
+| **PostgreSQL Admin** | `PG_USER` (default `iothub`) | `PG_USER` / `PG_PASSWORD` / `IOT_PG_DSN` | Read/write on `iot_hub`, DDL migrations, backup/restore (`127.0.0.1:5432` only) | `grep -E '^(PG_USER\|PG_PASSWORD\|IOT_PG_DSN)=' deploy/.env` |
+| **PostgreSQL Read-Only** | `IOT_READONLY_PG_USER` (default `iot_reader`) | `IOT_READONLY_PG_USER` / `IOT_READONLY_PG_PASSWORD` | `SELECT` only on enabled wide tables and `v_*` views; **all 11 `sys_*` tables explicitly revoked** (incl. `sys_devices`, `sys_runtime_meta`) | `grep -E '^IOT_READONLY_PG_' deploy/.env` |
+| **TimescaleDB Instance** | `PG_USER` (default `iothub`) | Same as PG, bound to `TSDB_BIND` (default `127.0.0.1:5433`) | Used with `--profile timescaledb`; DSN hostname must be `timescaledb:5432` | `grep -E '^(TSDB_BIND\|IOT_TIMESCALE_)' deploy/.env` |
+| **MySQL Compat (`mysql-full`)** | `root` | `MYSQL_ROOT_PASSWORD` / `MYSQL_DATABASE` | `--profile mysql-full` only; tests `mysql_compat` forwarding | `grep -E '^MYSQL_' deploy/.env` |
+| **InfluxDB 2.7 (`influx-opt`)** | `INFLUX_USER` (default `admin`) | `INFLUX_USER` / `INFLUX_PASSWORD` / `INFLUX_TOKEN` | `--profile influx-opt` only; tests `influx_optional` sidecar writes | `grep -E '^INFLUX_' deploy/.env` |
+| **Master Key (Local KMS)** | `IOT_MASTER_KEY` | `IOT_MASTER_KEY` (64 hex chars / 32 bytes) | AES-256-GCM encryption for `sys_devices` secrets and `sys_sinks` credentials. **Losing it makes existing encrypted secrets unrecoverable -- back up offline encrypted.** | `grep -E '^IOT_MASTER_KEY=' deploy/.env` |
+| **Host SSH and TLS Certs** | `root` (SSH key recommended) | Local `~/.ssh/config` and untracked `deploy/.env.deploy` | Host operations and `deploy/certs/` (`ca.key`/`ca.crt`/`server.key`/`server.crt`, private key owned by `10001:10001` mode `600`) | `ls -la deploy/certs/` |
 
 ---
 
 ## 5. Day-to-Day Operations Runbook
 
-### 5.1 Dual-Stack Phase 1 / Phase 2 Switching (`/opt/iot-hub-switch.sh`)
+### 5.1 Status, Upgrade, and Rollback
 
-For dual-stack production hosts using isolated directories and volumes: Phase 1 frozen stack (`/opt/iot-hub` + `deploy_pg_data`) and Phase 2 stack (`/opt/iot-hub-p2` + `iothub-p2_pg_data`) share host service ports while keeping data volumes **completely separate**, switched in seconds via `/opt/iot-hub-switch.sh`:
+The repository ships one stack on `main`. Check health with Compose, then roll forward or back with backups:
 
 ```bash
-# Check which stack is currently running and container health
-/opt/iot-hub-switch.sh status
+cd deploy
+docker compose ps
+bash scripts/smoke-check.sh
 
-# Switch to Phase 2 v2.2.1 stack (gracefully stops Phase 1, preserves Phase 1 volume, starts Phase 2)
-/opt/iot-hub-switch.sh phase2
+# Upgrade: back up first, rebuild or load the new image, then recreate iot-hub
+bash scripts/backup.sh
+docker compose up -d --no-deps iot-hub
 
-# Emergency rollback to Phase 1 v2.1.0 frozen stack
-/opt/iot-hub-switch.sh phase1
+# Rollback: stop writers, restore the pre-upgrade dump, and start the previous image tag
+docker compose stop iot-hub
+bash scripts/restore.sh --clean backups/<pre-upgrade-backup>.sql.gz iot_hub
+docker compose start iot-hub
 ```
 
-> [!WARNING]
-> **Independent Volume Rollback Policy**: `/opt/iot-hub-switch.sh` only stops/starts each stack's containers and leaves their volumes untouched. It **does not automatically sync or migrate business data between `deploy_pg_data` (Phase 1) and `iothub-p2_pg_data` (Phase 2)**. Devices, rules, and telemetry written during Phase 2 reside exclusively in `iothub-p2_pg_data`; rolling back to `phase1` returns to the pre-cutover frozen baseline. To migrate data across volumes, export separately via `backup.sh` or external sink replay before switching.
+If you keep a previous release in a separate directory for a cutover drill, give that stack its own Compose project name and volume. Do not point two releases at the same PostgreSQL volume.
 
 ### 5.2 Zero-Restart TLS Certificate Rotation (`rotate-cert.sh`)
 
 Rotates server TLS certificates without disconnecting online devices or restarting `iot-hub` (automatically broadcasting `tls_reload` to all replicas in cluster mode):
 
 ```bash
-cd /opt/iot-hub-p2/deploy
+cd deploy
 
 # Rotate server certificate only (keeps existing internal CA; recommended for routine rotation)
 bash scripts/rotate-cert.sh
@@ -418,7 +422,7 @@ TLS_SAN_DNS="iot.example.com" TLS_SAN_IPS="<PROD_HOST_IP>" bash scripts/rotate-c
 ### 5.3 Database Backup and Restore (`backup.sh` / `restore.sh`)
 
 ```bash
-cd /opt/iot-hub-p2/deploy
+cd deploy
 
 # 1. Full logical backup (supports vanilla PG 16 and TimescaleDB 2.18.2; writes to deploy/backups/)
 bash scripts/backup.sh
@@ -456,8 +460,7 @@ docker compose start iot-hub iot-hub-2 2>/dev/null || docker compose start iot-h
 4. **Verify health**: confirm `/api/v1/healthz` returns `200`, Overview counts look normal, and device heartbeats resume.
 
 #### Rollback Procedure
-- On dual-stack hosts: run `/opt/iot-hub-switch.sh phase1` for immediate rollback to `v2.1.0`.
-- On single-stack hosts with schema changes: stop `iot-hub`, restore the pre-upgrade dump via `bash scripts/restore.sh <pre_upgrade_backup.sql.gz>`, revert the image tag, and run `docker compose up -d`.
+- Stop `iot-hub`, restore the pre-upgrade dump via `bash scripts/restore.sh <pre_upgrade_backup.sql.gz>`, revert the image tag, and run `docker compose up -d`.
 
 ### 5.6 Secure Access to Localhost-Bound PostgreSQL (SSH Tunnel + Client Tools)
 
@@ -480,9 +483,9 @@ Connect your SQL client using:
 
 ### 6.1 Go-Live Checklist
 
-1. **Containers and health probe**: `/opt/iot-hub-switch.sh status` (or `docker compose ps`) shows all containers `healthy`, and `GET /api/v1/healthz` returns `{"db":"ok","status":"ok","version":"v2.2.1",...}`.
+1. **Containers and health probe**: `docker compose ps` shows the default `iot-hub` and `postgres` containers `healthy`, and `GET /api/v1/healthz` returns `{"db":"ok","status":"ok","version":"v2.2.1",...}`.
 2. **Migrations and least privilege**: `sys_schema_migrations` contains `001`~`013`, and querying `sys_devices` or `sys_runtime_meta` as `iot_reader` returns `permission denied`.
-3. **Offline encrypted secret backups**: `/opt/iot-hub-p2/deploy/.env` (mode `600`, incl. `IOT_MASTER_KEY`) and `deploy/certs/` are backed up securely off-host.
+3. **Offline encrypted secret backups**: `deploy/.env` (mode `600`, incl. `IOT_MASTER_KEY`) and `deploy/certs/` are backed up securely off-host.
 4. **TLS SANs and firewall hardening**: `certs/server.crt` SAN includes the public IP / DNS (add via `TLS_SAN_DNS` / `TLS_SAN_IPS` with `rotate-cert.sh`); security groups block public `5432/5433/3306/8086` and ideally restrict `:8088` to allowlisted IPs.
 5. **E2E and production-ratio capacity validation**: run offline smoke, extended E2E, and open-loop load testing matching production Mode 0~3 weights:
    ```bash

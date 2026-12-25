@@ -225,8 +225,8 @@ def step_test(client: paramiko.SSHClient, remote_dir: str) -> int:
         f"-v {q_mount} "
         f"-v iothub-gomodcache:/go/pkg/mod "
         f"-w /src "
-        f"-e GOPROXY=https://goproxy.cn,direct "
-        f"-e GOSUMDB=sum.golang.google.cn "
+        f"-e GOPROXY=https://proxy.golang.org,direct "
+        f"-e GOSUMDB=sum.golang.org "
         f"golang:1.24.2-bookworm "
         f"sh -c 'go vet ./... && go test -race -count=1 ./...'"
     )
@@ -253,8 +253,8 @@ def get_local_build_metadata(hub_root: pathlib.Path | None = None) -> tuple[str,
 
 
 def step_deploy(client: paramiko.SSHClient, env: dict[str, str], hub_root: pathlib.Path | None = None) -> int:
-    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-hub-p2").strip()
-    proj = env.get("DEPLOY_COMPOSE_PROJECT", "iothub-p2").strip() or "iothub-p2"
+    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-conduit").strip()
+    proj = env.get("DEPLOY_COMPOSE_PROJECT", "iot-conduit").strip() or "iot-conduit"
     remote_env = env.get("DEPLOY_ENV_FILE", f"{remote_dir}/deploy/.env").strip()
     switch_sh = env.get("DEPLOY_SWITCH_SCRIPT", "").strip()
 
@@ -296,7 +296,7 @@ def step_deploy(client: paramiko.SSHClient, env: dict[str, str], hub_root: pathl
 
 
 def step_verify(client: paramiko.SSHClient, env: dict[str, str]) -> int:
-    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-hub-p2").strip()
+    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-conduit").strip()
     remote_env = env.get("DEPLOY_ENV_FILE", f"{remote_dir}/deploy/.env").strip()
     q_script = shlex.quote(f"{remote_dir}/tests/verify_v2_phase2.py")
     q_env = shlex.quote(remote_env)
@@ -305,15 +305,15 @@ def step_verify(client: paramiko.SSHClient, env: dict[str, str]) -> int:
 
 
 def step_verify_profiles(client: paramiko.SSHClient, env: dict[str, str]) -> int:
-    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-hub-p2").strip()
+    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-conduit").strip()
     q_script = shlex.quote(f"{remote_dir}/tests/verify_v2_phase2_profiles.py")
     cmd = f"python3 {q_script} --profile all"
     return run_remote(client, cmd, "Isolated Profiles E2E (TimescaleDB + NanoMQ Cluster)", timeout=420)
 
 
 def step_status(client: paramiko.SSHClient, env: dict[str, str]) -> int:
-    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-hub-p2").strip()
-    proj = env.get("DEPLOY_COMPOSE_PROJECT", "iothub-p2").strip() or "iothub-p2"
+    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-conduit").strip()
+    proj = env.get("DEPLOY_COMPOSE_PROJECT", "iot-conduit").strip() or "iot-conduit"
     remote_env = env.get("DEPLOY_ENV_FILE", f"{remote_dir}/deploy/.env").strip()
     switch_sh = env.get("DEPLOY_SWITCH_SCRIPT", "").strip()
 
@@ -379,7 +379,7 @@ def main() -> int:
         args.sync = args.test = args.deploy = args.verify = args.verify_profiles = args.status = True
 
     env = load_deploy_env(pathlib.Path(args.env_file))
-    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-hub-p2").strip()
+    remote_dir = env.get("DEPLOY_REMOTE_DIR", "/opt/iot-conduit").strip()
 
     client = connect_ssh(env)
     try:

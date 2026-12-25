@@ -53,8 +53,8 @@ services:
       context: ..
       dockerfile: Dockerfile
       args:
-        GOPROXY: https://goproxy.cn,direct
-        GOSUMDB: sum.golang.google.cn
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
         APP_VERSION: ${APP_VERSION:-v2.2.1}
         GIT_COMMIT: ${GIT_COMMIT:-dev}
         BUILD_TIME: ${BUILD_TIME:-unknown}
