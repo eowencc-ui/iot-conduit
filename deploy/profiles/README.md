@@ -1,17 +1,30 @@
-# IoT-Hub v2.2.1 Compose Profiles & Multi-Instance Templates
+# IoT Conduit Compose Profiles and Scale-Out Templates
 
-IoT-Hub follows the **Single Image, Multi-Profile** delivery principle under a **Product-Level Local PG + 3-Mode Decoupled** architecture:
-- By default (`IOT_STORAGE_MODE=decoupled`), the core 2-container stack (`iot-hub:v2.2.1` + `postgres:16.8-alpine`, `IOT_MQTT_MODE=embedded`, `GOMEMLIMIT=1700MiB`) stores lightweight metadata, per-device **Reported Shadow**, bounded **Message Traces** (in memory, last 20 per device), and a self-cleaning `sys_outbox` (`IOT_OUTBOX_DELIVERED_RETENTION=24h`).
+IoT Conduit uses one binary and one Compose file. The **default Quick Start is Minimal Standalone**: two containers (`iot-hub:v2.2.1` + `postgres:16.8-alpine`), embedded MQTT, and plain PostgreSQL 16. `deploy/.env.example` sizes that stack for a 2 vCPU / 4 GiB host.
+
+TimescaleDB compression, the 4C8G high-capacity preset, and multi-instance HA are opt-in.
+
+- By default (`IOT_STORAGE_MODE=decoupled`), the core 2-container stack stores lightweight metadata, per-device **Reported Shadow**, bounded **Message Traces** (in memory, last 20 per device), and a self-cleaning `sys_outbox` (`IOT_OUTBOX_DELIVERED_RETENTION=24h`).
 - Full step-by-step deployment & operations guide: [../../docs/deployment-and-operations-guide.md](../../docs/deployment-and-operations-guide.md).
 - Each product independently selects its storage & forwarding mode via the product-level **local PostgreSQL wide-table checkbox** (`local_pg_enabled`) and external forwarding rules: **Mode 0** (shadow-only debug), **Mode 1** (direct synchronous local PG wide table + `iot_reader` views, bypassing Outbox), **Mode 2** (9 pure external sinks via Outbox: `webhook`, `mysql_compat`, `pg_external`, `mqtt_external`, `influx_optional`, `kafka`, `s3_object`, `amqp`, `rocketmq`), or **Mode 3** (atomic single-tx local PG + external Outbox). (Set `IOT_STORAGE_MODE=legacy_pg_primary` only as a deprecated compatibility override forcing local PG for all products.)
 - Phase 2 (`v2.2.1`) delivers **TimescaleDB 2.18+ hypertable compression & retention**, **PostgreSQL `LISTEN/NOTIFY` multi-instance cluster sync**, **Stage 2 commit-bound Business ACK**, and **Nginx L4/L7 Dual-Replica Embedded-MQTT HA** (`emqx/nanomq:0.22.8` / `ext-broker` has been completely removed from Phase 2 deliverables following Round 3 stress-test findings).
+
+## Deployment modes
+
+| Mode | How to start | What runs |
+| :--- | :--- | :--- |
+| **Minimal Standalone (default)** | `bash scripts/install.sh` | `iot-hub` + `postgres:16.8-alpine` |
+| **TimescaleDB (opt-in)** | `bash scripts/install.sh --profile timescaledb` | `iot-hub` + `timescale/timescaledb:2.18.2-pg16` |
+| **Scale-out HA (opt-in)** | `docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d` | Two `iot-hub` replicas behind Nginx |
+
+Upgrade an existing standalone install to TimescaleDB only after a backup. `install.sh --profile timescaledb` refuses to continue if `.env` still points `IOT_PG_DSN` at `@postgres:`.
 
 ## Available Profiles (`../docker-compose.yml`)
 
 1. **`timescaledb`** (`timescale/timescaledb:2.18.2-pg16`, attached to `backend-db-net`)
    - Enables TimescaleDB hypertable conversion, columnar compression (`segmentby = 'device_id'`, `orderby = 'device_ts DESC'`), and automated retention policies for products with `local_pg_enabled=true` under heavy telemetry volume (`-72.3%` storage footprint measured in 4C8G Golden Stack stress tests).
    - Controlled via `.env`:
-     - `IOT_TIMESCALE_ENABLED=auto` (`auto` auto-detects extension with zero impact on vanilla PG 16; `true` requires TimescaleDB; `false` disables)
+     - `IOT_TIMESCALE_ENABLED=false` on the default standalone template (`auto` auto-detects the extension; `true` requires TimescaleDB)
      - `IOT_TIMESCALE_CHUNK_INTERVAL="7 days"`
      - `IOT_TIMESCALE_COMPRESS_AFTER="7 days"`
      - `IOT_TIMESCALE_RETENTION_DAYS=0` (`> 0` adds automatic chunk drop retention policy)
@@ -40,6 +53,18 @@ IoT-Hub follows the **Single Image, Multi-Profile** delivery principle under a *
      ```bash
      docker compose --profile influx-opt up -d
      ```
+
+## High-Capacity 4C8G Preset (`high-capacity-4c8g.env.example`)
+
+Use this on a 4 vCPU / 8 GiB host when the default 2C4G limits are too small:
+
+```bash
+ENV_EXAMPLE=profiles/high-capacity-4c8g.env.example bash scripts/install.sh
+# Optional TimescaleDB on the same host:
+ENV_EXAMPLE=profiles/high-capacity-4c8g.env.example bash scripts/install.sh --profile timescaledb
+```
+
+Key 4C8G values: `IOT_HUB_MEM_LIMIT=2g`, `IOT_HUB_GOMEMLIMIT=1700MiB`, `PG_MEM_LIMIT=2560m`, `IOT_INGEST_WORKERS=8`, `IOT_BATCH_SIZE=500`, `IOT_PG_MAX_CONNS=32`. Measured 4C8G capacity is in [../../docs/stress-test-and-capacity-report.md](../../docs/stress-test-and-capacity-report.md).
 
 ## Low-Spec 1C2G Preset (`low-spec-1c2g.env.example`)
 

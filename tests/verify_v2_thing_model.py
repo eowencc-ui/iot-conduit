@@ -3,7 +3,7 @@
 IoT-Hub v2.2.0 Product Thing Model, Auto-Extraction & 1-to-1 Relational DB Mapping E2E Test
 
 Covers TM-1, TM-2, TM-3, and TM-4 against live iot-hub:v2.2.0.
-Dynamically reads /opt/iot-hub/deploy/.env; never hardcodes or prints secrets/tokens.
+Dynamically reads deploy/.env from the repository (or IOT_ENV_FILE); never hardcodes or prints secrets/tokens.
 """
 
 import argparse
@@ -16,8 +16,14 @@ import urllib.error
 import urllib.request
 
 
-DEFAULT_ENV_FILE = "/opt/iot-hub/deploy/.env"
-DEPLOY_DIR = "/opt/iot-hub/deploy"
+DEFAULT_ENV_FILE = os.environ.get(
+    "IOT_ENV_FILE",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "deploy", ".env")),
+)
+DEPLOY_DIR = os.environ.get(
+    "IOT_DEPLOY_DIR",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "deploy")),
+)
 
 
 def log(msg):

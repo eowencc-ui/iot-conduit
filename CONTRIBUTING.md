@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to **IoT Conduit** (core binary/service: `iot-hub`).
 
+Start with the [Usage Guide](docs/USAGE.md). The default local stack is Minimal Standalone: `iot-hub` plus plain PostgreSQL 16. TimescaleDB and HA overlays are opt-in.
+
 ## Development Environment
 
 - **Go** `1.24.0+` (core service and benchmark CLI)

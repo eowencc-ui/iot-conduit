@@ -17,7 +17,7 @@ Covers:
   - P2-8: Embedded MQTT Business ACK (business_ack_enabled=true -> ACK persisted=True, dedup=False;
           duplicate msg_id+ts retry -> ACK dedup=True & 1 PG row; legacy business_ack_enabled=false -> 0 ACKs & PG row persisted).
 
-Dynamically reads /opt/iot-hub-p2/deploy/.env by default (or IOT_ENV_FILE); never hardcodes or prints secrets.
+Dynamically reads deploy/.env from the repository (or IOT_ENV_FILE); never hardcodes or prints secrets.
 """
 
 import argparse
@@ -35,7 +35,10 @@ import urllib.error
 import urllib.request
 
 
-DEFAULT_ENV_FILE = os.environ.get("IOT_ENV_FILE", "/opt/iot-hub-p2/deploy/.env")
+DEFAULT_ENV_FILE = os.environ.get(
+    "IOT_ENV_FILE",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "deploy", ".env")),
+)
 
 
 def log(msg):
@@ -163,7 +166,7 @@ def resolve_pg_container(env, explicit=None):
                 _PG_CONTAINER_CACHE = preferred
                 return preferred
         for name, proj, svc in rows:
-            if svc in target_svcs and not proj.startswith("iothub-p2-"):
+            if svc in target_svcs and not proj.startswith("iot-conduit-test-"):
                 _PG_CONTAINER_CACHE = name
                 return name
     _PG_CONTAINER_CACHE = "iot-hub-timescaledb" if want_tsdb else "iot-hub-postgres"

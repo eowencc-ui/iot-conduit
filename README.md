@@ -1,190 +1,414 @@
 # IoT Conduit
 
-**IoT Conduit** (core binary & service: `iot-hub`, version `v2.2.1`) is a high-performance, single-binary **Go 1.24+** multi-protocol IoT ingestion gateway, thing-model wide-table store, and reliable data forwarding hub built for industrial DTUs, field devices, and edge gateways.
+**A single Go binary that securely ingests industrial IoT telemetry and stores or forwards it — without dragging a full IoT platform into your stack.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.24+-00ADD8.svg)](go.mod)
+IoT Conduit (runtime binary and Docker service: `iot-hub`, version `v2.2.1`) is an open-source, MIT-licensed ingestion and forwarding hub for DTUs, sensors, vehicle trackers, and edge gateways. It speaks MQTT, HTTP, TCP, UDP, JT/T 808, and NTRIP, keeps a per-device shadow, and writes history to PostgreSQL / TimescaleDB or nine external sinks.
+
+[![License: MIT](https://img.shields.io/github/license/eowencc-ui/iot-conduit)](LICENSE)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/eowencc-ui/iot-conduit)](go.mod)
+[![Release](https://img.shields.io/badge/release-v2.2.1-0A7BBB)](internal/version/version.go)
+
+![IoT Conduit operations console overview with live ingest, local PostgreSQL persistence, and webhook forwarding counters](docs/images/console-overview.png)
+
+*Operations console after a local demo run: gateway ingest, local wide-table storage, and Outbox delivery are visible on one screen.*
+
+**Start here:** [Usage Guide](docs/USAGE.md) · [Quick Start](#quick-start) · [Deployment Guide](docs/deployment-and-operations-guide.md) · [Benchmarks](docs/stress-test-and-capacity-report.md)
+
+---
+
+## Table of Contents
+
+- [Why IoT Conduit?](#why-iot-conduit)
+- [Architecture](#architecture)
+- [Feature Highlights](#feature-highlights)
+- [Comparison with Alternatives](#comparison-with-alternatives)
+- [Performance / Benchmarks](#performance--benchmarks)
+- [Deployment Modes](#deployment-modes)
+- [Quick Start](#quick-start)
+- [Web Console](#web-console)
+- [Protocols and Ports](#protocols-and-ports)
+- [Storage and Forwarding](#storage-and-forwarding)
+- [Documentation](#documentation)
+- [Project Layout](#project-layout)
+- [Roadmap](#roadmap)
+- [License](#license)
+- [Security and Contributing](#security-and-contributing)
 
 ---
 
-## Key Highlights
+## Why IoT Conduit?
 
-- **Single-Binary Core + 1-Hop Embedded MQTT**: Built on MIT-licensed `mochi-mqtt` (`IOT_MQTT_MODE=embedded`) with zero external broker hops for both standalone and Nginx L4/L7 HA deployments.
-- **Product-Level Decoupled 4-State Routing**:
-  - **Mode 0 (Shadow-Only Debug)**: Zero historical DB writes; keeps latest per-device Reported Shadow and the last 20 in-memory message traces.
-  - **Mode 1 (Local PostgreSQL Only)**: Synchronous direct write to lock-free wide tables (bypassing `sys_outbox` for zero write amplification), with auto-maintained read-only views `v_*` for `iot_reader`.
-  - **Mode 2 (External Forwarding Only)**: Zero local business wide-table writes; transactional enqueue into `sys_outbox` for reliable delivery to 9 external sinks.
-  - **Mode 3 (Local PG + External Forwarding)**: Atomic single PostgreSQL transaction performing both local wide-table persistence and `sys_outbox` enqueue.
-- **At-Least-Once Transactional Outbox**: Self-cleaning `sys_outbox` (`IOT_OUTBOX_DELIVERED_RETENTION=24h`) retains `pending`, `retrying`, and `dead_letter` entries permanently for replay and troubleshooting. Preserves exact `int64 > 2^53` precision end to end via `dec.UseNumber()`.
-- **Commit-Bound Business ACK**: Opt-in Stage 2 downstream ACK emitted only after PostgreSQL/Outbox commit — preventing premature DTU Flash erasure during network or DB outages. Supports `(device_id, reply_topic)` micro-batching and immediate 1:1 cloud protocol replies (Aliyun, OneNET, Huawei Cloud).
-- **TimescaleDB 2.18+ Compatible**: Optional hypertable conversion, columnar compression (`-72.3%` measured storage footprint), and retention policies (`IOT_TIMESCALE_ENABLED=auto|true|false`) with zero intrusion on vanilla PostgreSQL 16.
-- **Active-Active Multi-Instance HA**: PostgreSQL `LISTEN/NOTIFY` cluster sync (`iothub_cluster_events`) paired with hardened `nginx:1.27.5-alpine` L4/L7 failover (`deploy/profiles/multi-instance.yml` + `deploy/profiles/nginx-ha.yml`).
-- **Custom Table & Column Mapping**: Configure custom lowercase `table_name` (strict `sys_*` prefix guard, `pgx.Identifier` escaping for PostgreSQL reserved words) and map mixed-case thing-model identifiers (`Dev_Temperature`, `MotorRPM`) directly to typed lowercase columns (`temperature`, `motor_rpm`).
-- **Production Security Hardening**: Non-root, `read_only: true`, `cap_drop: [ALL]` containers, isolated `backend-db-net`, Go 1.24 hybrid post-quantum TLS (`X25519MLKEM768`), strict device registration (`one-device-one-secret`, claim token, X.509), SSRF protection, and trusted proxy CIDR handling.
-- **Verified Performance**:
-  - **4C8G Golden Stack** (Embedded MQTT + TimescaleDB 2.18.2): `2,000` steady MQTT connections (`12,561 pps`, 0 errors), `22.9k-23.8k pps` peak, `1,786,416 / 1,786,416` points persisted with `0` loss and `0` OOM.
-  - **1C2G Low-Spec Preset** (Embedded MQTT + PostgreSQL 16.8): `1,000` MQTT devices @ `1s` = `999.83 pps` (`P99 13.71 ms`); @ `200ms` = `4,998.23 pps`; mixed MQTT + HTTP burst = `13.8k r/s`.
+Most IoT stacks force a choice between a cloud vendor console, a heavyweight device platform, or a pile of brokers plus glue code. IoT Conduit stays on the narrow job that plants and product teams actually need first:
 
-> For full architecture, deployment, credential setup, and runbook procedures, see [docs/deployment-and-operations-guide.md](docs/deployment-and-operations-guide.md) and [docs/stress-test-and-capacity-report.md](docs/stress-test-and-capacity-report.md).
+1. **Authenticate the device** with a per-device secret, claim token, or X.509 certificate.
+2. **Decode the payload** from the protocol the device already speaks.
+3. **Persist and/or forward** the event with an explicit routing mode.
+4. **Leave dashboards, BI, and business apps downstream** of PostgreSQL views, the read-only HTTP API, or a message queue.
+
+That split is the product. The default deployment is two containers: `iot-hub` plus PostgreSQL 16. The same binary runs on a public cloud VM or in an air-gapped network. There is no device-count license wall and no required Grafana, rule engine, or tenant model.
+
+| What you get | Why it matters |
+| :--- | :--- |
+| **2-container default stack** | Minimal Standalone: `iot-hub` + plain `postgres:16.8-alpine`. TimescaleDB and HA stay opt-in. |
+| **Embedded MQTT broker** | MIT-licensed `mochi-mqtt` on `:1883` / `:8883` / `:8083`. No extra broker hop in the default path. |
+| **Per-product routing** | Shadow-only debug, local PostgreSQL history, external forwarding, or both in one transaction. |
+| **Nine external sinks** | Webhook, MySQL, external PostgreSQL, MQTT, InfluxDB, Kafka, S3-compatible object storage, RabbitMQ, RocketMQ. |
+| **White-label friendly** | MIT license, embedded offline console, no proprietary activation server. |
+| **Air-gap ready** | `deploy/scripts/build-offline.sh` packages images, scripts, and docs for isolated sites. |
 
 ---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Devices
+    MQTT[MQTT / MQTTS / WS]
+    HTTP[HTTP / HTTPS]
+    TCP[TCP DTU]
+    UDP[UDP]
+    JT[JT/T 808]
+    NTRIP[NTRIP RTK]
+  end
+
+  subgraph Hub["iot-hub single Go binary"]
+    AUTH[Device auth<br/>secret / claim / X.509]
+    CODEC[Protocol codecs]
+    PIPE[Sharded ingester]
+    SHADOW[Device shadow<br/>+ last 20 traces]
+    OUTBOX[sys_outbox<br/>at-least-once]
+  end
+
+  PG[(PostgreSQL 16<br/>or TimescaleDB)]
+  SINKS[Webhook · MySQL · PG · MQTT<br/>InfluxDB · Kafka · S3 · AMQP · RocketMQ]
+  UI[Web console :8088]
+  RO[Read-only API / iot_reader views]
+
+  MQTT --> AUTH
+  HTTP --> AUTH
+  TCP --> AUTH
+  UDP --> AUTH
+  JT --> AUTH
+  NTRIP --> AUTH
+  AUTH --> CODEC --> PIPE
+  PIPE --> SHADOW
+  PIPE -->|Mode 1 / 3| PG
+  PIPE -->|Mode 2 / 3| OUTBOX --> SINKS
+  PG --> RO
+  UI --> Hub
+```
+
+Data always lands in the gateway first. Local history is a product-level checkbox (`local_pg_enabled`). External delivery goes through the transactional Outbox so a downstream outage retries instead of dropping the event. Downstream systems read `v_*` views or `GET /api/v1/readonly/query`; they do not need write access to `sys_*` tables.
+
+---
+
+## Feature Highlights
+
+- **17 product protocol profiles** covering standard MQTT/HTTP/TCP/UDP, Huawei Cloud IoTDA, Alibaba Cloud, OneNET, Tencent Cloud IoT, ThingsBoard, CTWing, JetLinks, SmartIOT, UniLINK, DevelopLink, JT/T 808, NTRIP, and OPC UA via an MQTT edge gateway.
+- **Four routing modes** decided per product:
+  - Mode 0 `shadow_only` — update the reported shadow and traces only.
+  - Mode 1 `persisted` — write the local wide table directly.
+  - Mode 2 `routed` — enqueue external sinks through `sys_outbox`.
+  - Mode 3 `persisted_and_routed` — local write and Outbox enqueue in one PostgreSQL transaction.
+- **Thing-model wide tables** with typed columns, mixed-case identifier mapping, and automatic `v_*` read-only views for the least-privilege `iot_reader` role.
+- **Commit-bound Business ACK** (opt-in) so a DTU can wait for PostgreSQL / Outbox commit before clearing local flash.
+- **TimescaleDB 2.18+ compatibility** (`IOT_TIMESCALE_ENABLED=auto|true|false`) for hypertables, compression, and retention. Vanilla PostgreSQL 16 remains the default.
+- **Hardened runtime**: non-root container, `read_only: true`, `cap_drop: [ALL]`, strict registration, SSRF guards on sinks, TLS 1.3 with hybrid post-quantum `X25519MLKEM768`.
+- **Active-active HA option**: PostgreSQL `LISTEN/NOTIFY` plus Nginx L4/L7 profiles in `deploy/profiles/`.
+- **Embedded offline console** on `:8088` for products, devices, claim tokens, forwarding, Outbox replay, traces, and audit logs.
+
+![Device shadow and last traces for a warehouse DTU](docs/images/console-device-shadow.png)
+
+*Device shadow for `dtu-warehouse-01`: latest thing-model properties, routing mode, and recent ingest traces.*
+
+---
+
+## Comparison with Alternatives
+
+The table below compares typical deployment characteristics. Competitor licensing and packaging change over time; the IoT Conduit column reflects this repository.
+
+| Dimension | Public cloud IoT | ThingsBoard | JetLinks / ThingsPanel | EMQX + Magistrala-style stack | **IoT Conduit** |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Air-gapped / offline deploy | Cloud-dependent | Self-host possible, heavier footprint | Multi-middleware stack | Often 6–10+ containers | **2 containers, single binary, offline bundle** |
+| Licensing and white-label | Usage billing and vendor APIs | Community vs commercial split | Paid tiers often gate protocols or branding | Broker + platform licenses to track | **MIT, full source, no device-count cap** |
+| Scope | Vendor device cloud | Full IoT platform with dashboards and rule chains | Full platform with built-in business model | Broker plus separate platform services | **Ingest, shadow, store, forward** |
+| Industrial DTU path | Tied to the vendor ecosystem | Possible, not the primary design center | Partial | Usually needs extra glue | **TCP/UDP/JT808/NTRIP plus MQTT cloud adapters** |
+| Downstream integration | Vendor APIs | Platform APIs and dashboards | Platform APIs | Broker topics plus extra services | **PostgreSQL views, read-only HTTP API, 9 sinks** |
+
+IoT Conduit is the better fit when you already have Grafana, a warehouse, or a business app and you want a small, inspectable pipe in front of them. Choose a full platform when you need built-in dashboards, tenant management, and visual rule chains in the same product.
+
+---
+
+## Performance / Benchmarks
+
+The numbers below are **reference measurements published in this repository**, not CI guarantees. They come from the author's host-level runs documented in [docs/stress-test-and-capacity-report.md](docs/stress-test-and-capacity-report.md). Reproduce them with `go run ./cmd/iot-bench` on comparable hardware.
+
+### 1 vCPU / 2 GiB reference host
+
+Stack: `iot-hub:v2.2.1` + PostgreSQL 16, low-spec preset in `deploy/profiles/low-spec-1c2g.env.example`.
+
+| Scenario | Result |
+| :--- | :--- |
+| 1,000 MQTT devices at 1 s interval | **999.83 points/s**, P99 **13.71 ms**, 0 errors |
+| 1,000 MQTT devices at 200 ms interval | **4,998.23 points/s**, 0 errors |
+| Mixed MQTT + HTTP burst | **13,826.79 requests/s**, 0 errors / 0 OOM / 100% persisted |
+
+### 4 vCPU / 8 GiB golden stack
+
+Stack: embedded MQTT + TimescaleDB 2.18.2, Round 4 in the capacity report.
+
+| Scenario | Result |
+| :--- | :--- |
+| Steady MQTT connections | **2,000** concurrent devices, **12,560.88 points/s**, 0 errors / 0 disconnects |
+| HTTP batch peak | **22,996.97 points/s** |
+| MQTT full-rate batch | **22,875.10 points/s**, 15 s, 0 errors |
+| Mixed HTTP + MQTT | **21,072.03 points/s**, 0 errors on both channels |
+| Single-point MQTT | **17,218.53 points/s** |
+| Round 4 persistence | **1,786,416 / 1,786,416** points reconciled |
+| TimescaleDB compression | **1,573.56 MiB → 436.29 MiB (−72.3%)** on the measured wide table |
+
+A separate 2 vCPU / 4 GiB figure set appears in the author's architecture notes. Those exact numbers are **not** in the in-repo stress report, so this README cites only the published 1C2G and 4C8G runs.
+
+---
+
+## Deployment Modes
+
+IoT Conduit ships as one binary and one Compose file. Choose a mode; do not start TimescaleDB or a second replica unless you need them.
+
+| Mode | Default? | Containers | When to use |
+| :--- | :--- | :--- | :--- |
+| **Minimal Standalone** | Yes | `iot-hub` + plain PostgreSQL 16 | Out-of-the-box start for single-node, edge, and on-prem installs. Sized for a 2 vCPU / 4 GiB host. Embedded MQTT, no extra plugins. |
+| **TimescaleDB / Scale-Out** | No | TimescaleDB replaces PostgreSQL; optional second `iot-hub` + Nginx | High-volume hypertable compression and retention, or multi-instance HA. |
+
+The default `docker compose up` path never starts TimescaleDB, MySQL, InfluxDB, or Nginx. Those services sit behind Compose profiles or overlay files.
+
+### Upgrade from Minimal Standalone to TimescaleDB
+
+1. Back up the current database: `bash deploy/scripts/backup.sh`
+2. Stop the standalone stack: `docker compose -f deploy/docker-compose.yml down`
+3. Point `IOT_PG_DSN` at `@timescaledb:5432` and set `IOT_TIMESCALE_ENABLED=true`
+4. Start the opt-in profile: `bash deploy/scripts/install.sh --profile timescaledb`
+5. Restore if you need the old rows: `bash deploy/scripts/restore.sh --force <backup_file>`
+
+A fresh TimescaleDB install can skip the restore and start empty. Do not leave both `postgres` and `timescaledb` as the active primary.
 
 ## Quick Start
 
-### Option A: Build & Run with Docker Compose (4C8G Golden Stack Defaults)
+### Prerequisites
+
+- Docker Engine 24+ and Docker Compose v2, **or** Go 1.24+ plus PostgreSQL 16
+- `openssl` and `curl` for the install script
+- 2 vCPU / 4 GiB RAM for the default standalone stack; use the 1C2G preset on smaller hosts
+
+### Option A: Minimal Standalone (default)
 
 ```bash
-cd deploy
-cp .env.example .env
-chmod 600 .env
-# Edit .env and replace all change_me_* placeholders with strong random secrets
-docker compose up -d --build
-```
-
-### Option B: Automated Install & Smoke Check
-
-```bash
-cd deploy
+git clone https://github.com/eowencc-ui/iot-conduit.git
+cd iot-conduit/deploy
 bash scripts/install.sh
 bash scripts/smoke-check.sh
 ```
 
-`install.sh` generates randomized secrets in `.env` (if absent), issues a self-signed CA and server TLS certificate, starts the hardened `iot-hub` + `postgres:16.8-alpine` stack, waits for `--healthcheck`, and initializes the least-privilege `iot_reader` role.
+`install.sh` creates `deploy/.env` with random secrets, issues a local CA and server certificate, starts only `iot-hub` + `postgres:16.8-alpine`, waits for health, and creates the `iot_reader` role. TimescaleDB is not pulled or started.
 
-### Option C: Low-Spec 1C2G Preset (`<= 1,000` devices)
+Equivalent Compose invocation after `.env` and certificates exist:
+
+```bash
+cd deploy
+docker compose up -d --build
+```
+
+That default command starts exactly two containers.
+
+Then open:
+
+- Console: [http://127.0.0.1:8088](http://127.0.0.1:8088)
+- Admin user: value of `IOT_ADMIN_USER` in `deploy/.env` (default `admin`)
+- Admin password: value of `IOT_ADMIN_PASSWORD` in `deploy/.env`
+
+Health check:
+
+```bash
+curl -fsS http://127.0.0.1:8088/api/v1/healthz
+```
+
+![Health endpoints returning ok for the admin API and HTTP ingest listener](docs/images/terminal-health.png)
+
+### Option B: TimescaleDB or scale-out (opt-in)
+
+```bash
+cd deploy
+
+# TimescaleDB compression / retention on a fresh install
+bash scripts/install.sh --profile timescaledb
+
+# Larger 4C8G single node, still plain PostgreSQL unless you add the profile
+ENV_EXAMPLE=profiles/high-capacity-4c8g.env.example bash scripts/install.sh
+
+# Multi-instance HA (raise memory limits first; see deploy/profiles/README.md)
+cp profiles/nginx-ha.conf.example profiles/nginx-ha.conf
+docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
+```
+
+### Option C: Low-spec 1C2G preset
 
 ```bash
 cd deploy
 ENV_EXAMPLE=profiles/low-spec-1c2g.env.example bash scripts/install.sh
 ```
 
-### Option D: Optional Compose Profiles & Dual-Replica HA
+### Option D: Build the Go binary from source
 
-- **TimescaleDB 2.18.2 Profile** (hypertable compression & retention; note TimescaleDB TSL applies to compression/retention for private self-hosted deployments only):
-  ```bash
-  cd deploy
-  bash scripts/install.sh --profile timescaledb
-  ```
-- **Nginx L4/L7 Dual-Replica HA** (two active-active `iot-hub` replicas running embedded `mochi-mqtt` behind `nginx:1.27.5-alpine`):
-  ```bash
-  cd deploy
-  cp profiles/nginx-ha.conf.example profiles/nginx-ha.conf
-  # Set IOT_TRUSTED_PROXIES in .env
-  docker compose -f docker-compose.yml -f profiles/multi-instance.yml -f profiles/nginx-ha.yml up -d
-  ```
-- **Additional Profiles**: `mysql-full` (MySQL 8.0 compatibility target), `influx-opt` (InfluxDB 2.7 target), and `edge-neuronex.yml` (optional industrial L3 companion for OPC UA / Modbus / DL/T 645 / CJ/T 188 — note EMQ commercial license / 30-tag free tier).
+```bash
+# PostgreSQL 16 must already be reachable
+export IOT_DEV_MODE=true
+export IOT_PG_DSN='postgres://iothub:iothub_pass@127.0.0.1:5432/iot_hub?sslmode=disable'
+export IOT_ADMIN_PASSWORD='replace-with-a-lab-password'
+go run ./cmd/iot-hub
+```
 
-See [deploy/profiles/README.md](deploy/profiles/README.md) for complete profile instructions.
+`IOT_DEV_MODE=true` is for local labs only. Production startup refuses empty `IOT_MASTER_KEY` and placeholder secrets.
+
+### First telemetry in 60 seconds
+
+The first start seeds four products, including `sensor_env` and `dtu_temperature`, with local PostgreSQL storage enabled. Register a device, then publish:
+
+```bash
+# Replace ADMIN_TOKEN and DEVICE_SECRET with values from your environment / API response
+curl -sS -X POST http://127.0.0.1:8088/api/v1/admin/devices \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"id":"env-coldroom-01","name":"Cold Room Sensor","product_id":"sensor_env","protocol":"http","secret":"'"${DEVICE_SECRET}"'","status":"active"}'
+
+curl -sS -X POST http://127.0.0.1:8090/api/v1/ingest \
+  -H "Content-Type: application/json" \
+  -H "X-Device-Secret: ${DEVICE_SECRET}" \
+  -d '{"device_id":"env-coldroom-01","temp":3.6,"humidity":80.4,"pressure":1012.8,"battery":91.8,"msg_id":"docs-http-1"}'
+```
+
+A successful Mode 1 write returns `"status":"persisted"`. Full protocol examples, claim-token activation, and verification queries are in the **[Usage Guide](docs/USAGE.md)**.
+
+![HTTP ingest returning persisted after a successful local PostgreSQL write](docs/images/terminal-http-ingest.png)
 
 ---
 
-## Service Ports & Supported Protocols (17 Types)
+## Web Console
 
-| Surface | Ports | Protocols / Endpoints |
+The console is embedded in the binary and works offline.
+
+| Screen | What you do there |
+| :--- | :--- |
+| Overview | Watch ingest, local persistence, Outbox delivery, TLS, and security counters |
+| Products | Choose protocol, thing-model fields, and the local PostgreSQL history toggle |
+| Devices | Register devices, issue claim tokens, open onboarding plans, inspect shadows |
+| Forwarding | Create the nine external sink types and inspect Outbox delivery |
+| Operations | Simulate an uplink, query wide tables, review audit logs |
+
+![Device inventory with groups, protocols, and online state](docs/images/console-devices.png)
+
+*Device list from the demo dataset: warehouse DTUs, cold-room sensors, a TCP packer, a JT/T 808 truck, and an NTRIP receiver.*
+
+![Forwarding rule delivering warehouse telemetry to an operations webhook](docs/images/console-forwarding.png)
+
+*Forwarding rule scoped to product `dtu_temperature`, delivering through the transactional Outbox.*
+
+---
+
+## Protocols and Ports
+
+| Surface | Ports | What connects |
 | :--- | :--- | :--- |
-| **Admin Console & Read-Only API** | `:8088` | Web UI, `GET /api/v1/healthz`, `GET /api/v1/readonly/{tables,query}` |
-| **MQTT / MQTTS / WebSocket** | `:1883` / `:8883` / `:8083` | Standard `MQTT`, `HuaweiCloud`, `Aliyun`, `OneNET`, `TxIOT`, `ThingsBoard`, `CTWing`, `JetLinks`, `SmartIOT`, `UniLINK`, `DevelopLink`, plus edge-bridged `OPC UA`, `Modbus`, `DL/T 645`, `CJ/T 188` |
-| **HTTP / HTTPS Ingest** | `:8090` / `:8443` | `POST /api/v1/ingest`, `POST /api/v1/provision/claim` |
-| **TCP / UDP / Industry Binary** | `:9001`, `:9002/udp`, `:6207`, `:2101` | Raw TCP passthrough, UDP, JT/T 808, NTRIP RTK (optional TCP TLS via `IOT_TCP_TLS_ADDR`) |
+| Admin console and APIs | `:8088` | Web UI, `/api/v1/healthz`, admin REST, read-only query API |
+| MQTT / MQTTS / WebSocket | `:1883` / `:8883` / `:8083` | Standard MQTT and cloud-compatible MQTT adapters |
+| HTTP / HTTPS ingest | `:8090` / `:8443` | `POST /api/v1/ingest`, `POST /api/v1/provision/claim` |
+| TCP DTU | `:9001` (optional TLS via `IOT_TCP_TLS_ADDR`) | `REG:<device_id>:<secret>` then JSON lines |
+| UDP | `:9002/udp` | `REG:<device_id>:<secret>\|{json}` |
+| JT/T 808 | `:6207` | Binary vehicle frames; device ID is the terminal phone BCD |
+| NTRIP | `:2101` | Caster Basic auth or `REG:` plus `$GPGGA` / `$GNGGA` |
+
+Standard MQTT devices authenticate with username = device ID and password = device secret, then publish to `devices/{device_id}/telemetry`.
 
 ---
 
-## Routing Outcomes & 9 External Forwarding Sinks
+## Storage and Forwarding
 
-### 4-State Ingest Response
+Fresh installs seed four products with local PostgreSQL history enabled:
 
-| Mode | Condition | `status` |
+| Product ID | Default table | Typical use |
 | :--- | :--- | :--- |
-| **0 (Shadow-Only)** | `local_pg_enabled=false`, no external rules | `shadow_only` |
-| **1 (Local PG Only)** | `local_pg_enabled=true`, no external rules | `persisted` |
-| **2 (External Only)** | `local_pg_enabled=false`, external rule(s) matched | `routed` |
-| **3 (Local PG + External)** | `local_pg_enabled=true`, external rule(s) matched | `persisted_and_routed` |
+| `dtu_temperature` | `dtu_temperature` / `v_dtu_temperature` | Temperature, humidity, voltage, current, RSSI, battery |
+| `sensor_env` | `sensor_env` / `v_sensor_env` | Ambient temperature, humidity, pressure, battery |
+| `vehicle_gps` | `vehicle_gps` / `v_vehicle_gps` | JT/T 808 and NTRIP position reports |
+| `device_telemetry` | `device_telemetry` / `v_device_telemetry` | Generic fallback product |
 
-### 9 External Sinks
+External sink types implemented in `internal/sink`:
 
-1. `webhook`: HTTP/HTTPS JSON with `X-Idempotency-Key` and optional HMAC-SHA256 signature.
-2. `mysql_compat`: MySQL 8.0 / legacy dashboard tables with online schema discovery, 1:1 field mapping, `DATETIME(3)`, `+08:00`, and `INSERT IGNORE`.
-3. `pg_external`: External PostgreSQL database with online schema/column discovery, 1:1 field mapping, and optional conflict deduplication.
-4. `mqtt_external`: Forward to external MQTT brokers with templated topics.
-5. `influx_optional`: InfluxDB 2.7 Line Protocol bypass sink.
-6. `kafka`: Apache Kafka (Plain / SCRAM / TLS).
-7. `s3_object`: S3-compatible object storage (OBS / OSS / MinIO; JSONL or CSV with optional `.gz`, pure Go AWS SigV4).
-8. `amqp`: RabbitMQ Exchange + RoutingKey (Publisher Confirms, AMQPS TLS).
-9. `rocketmq`: RocketMQ (NameServer TCP persistent pool and HTTP Proxy modes).
+1. `webhook` — HTTP/HTTPS JSON, optional HMAC-SHA256, `X-Idempotency-Key`
+2. `mysql_compat` — MySQL 8.0 tables with field mapping
+3. `pg_external` — external PostgreSQL
+4. `mqtt_external` — republish to another MQTT broker
+5. `influx_optional` — InfluxDB 2.7 line protocol
+6. `kafka` — Apache Kafka (plain / SCRAM / TLS)
+7. `s3_object` — S3-compatible storage (MinIO, OSS, OBS)
+8. `amqp` — RabbitMQ
+9. `rocketmq` — RocketMQ
 
-Deleting a forwarding rule safely handles orphaned sinks inside a single transaction: idle sinks are removed, sinks with pending queues transition to `draining`, and sinks with only `dead_letter` rows transition to `archived` so no Outbox data is lost.
-
----
-
-## Key Environment Variables (`deploy/.env`)
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `IOT_STORAGE_MODE` | `decoupled` | `decoupled` (per-product `local_pg_enabled` checkbox) or deprecated `legacy_pg_primary` override |
-| `IOT_MQTT_MODE` | `embedded` | Built-in MIT `mochi-mqtt` (1-Hop zero-loss for single-node & Nginx HA) |
-| `IOT_OUTBOX_DELIVERED_RETENTION` | `24h` | Retention for `delivered` rows in `sys_outbox` (`0` disables cleanup) |
-| `IOT_BUSINESS_ACK_ENABLED` / `PRODUCTS` | `false` / empty | Global toggle and product CSV/`*` allowlist for commit-bound Business ACK |
-| `IOT_BUSINESS_ACK_BATCH_WINDOW` / `MAX_BATCH` / `QOS` | `50ms` / `100` / `0` | Micro-batch window, max entries per frame (`1..1000`), and MQTT QoS (`0`/`1`) |
-| `IOT_TIMESCALE_ENABLED` | `auto` | `auto` (detect extension), `true` (require TimescaleDB), or `false` |
-| `IOT_TIMESCALE_CHUNK_INTERVAL` / `COMPRESS_AFTER` | `7 days` / `7 days` | Hypertable chunk and columnar compression intervals |
-| `IOT_TIMESCALE_RETENTION_DAYS` | `0` | Automatic chunk drop retention in days (`0` disables) |
-| `IOT_CLUSTER_SYNC_ENABLED` | `true` | PostgreSQL `LISTEN/NOTIFY` multi-instance sync (`iothub_cluster_events`) |
-| `IOT_TRUSTED_PROXIES` | empty | Trusted reverse-proxy CIDRs for accurate client IP extraction via `X-Forwarded-For` |
-| `IOT_TLS_PQC_ENABLED` / `FALLBACK` | `true` / `true` | Hybrid post-quantum `X25519MLKEM768` TLS 1.3 with fallback for legacy clients |
-| `IOT_STRICT_REGISTRATION` | `true` | Require device registration (per-device secret / Claim Token / X.509) |
-| `IOT_INGEST_WORKERS` / `IOT_PG_MAX_CONNS` | `8` / `32` | Sharded ingestion workers (`1..16`) and PG pool cap (4C8G defaults; `2`/`12` in 1C2G preset) |
-| `IOT_DEV_MODE` | `false` | Never enable in production; `false` enforces non-empty `IOT_MASTER_KEY` and forbids placeholder secrets |
-| `IOT_ALLOW_LOOPBACK_SINKS` | `false` | Keep `false` in production (SSRF defense against loopback/metadata endpoints) |
+Local PostgreSQL history is **not** an external sink. Enable it on the product. The old `pg_local_wide` sink type is rejected by the admin API.
 
 ---
 
-## Operations Scripts & Testing
+## Documentation
 
-- `bash deploy/scripts/backup.sh` — Create a PostgreSQL backup.
-- `bash deploy/scripts/restore.sh [--force] [--clean] <backup_file> [target_db]` — Restore backup and reapply `iot_reader` grants.
-- `bash deploy/scripts/rotate-cert.sh` — Zero-downtime TLS certificate rotation (`SIGHUP` + `/api/v1/admin/tls/reload`).
-- `bash deploy/scripts/smoke-check.sh` — Zero-dependency health, migrations (`001`–`013`), `iot_reader` privilege, and TLS verification.
-- `bash deploy/scripts/build-offline.sh` — Build reproducible air-gapped release tarballs with SHA256 checksums and `BUILD_INFO.txt`.
-- `python deploy/scripts/deploy-remote.py --all` — Optional SSH remote sync, test, deploy, and E2E pipeline (reads Git-ignored `deploy/.env.deploy`).
-- `go run ./cmd/iot-bench` — Pure Go load generator supporting closed-loop (`-mode 0|1|2|3|mixed`), open-loop (`-target-rps`, `-mode-weights`), and MQTT (`-protocol mqtt`) benchmarks.
-- **Unit & E2E Suites**:
-  - `go vet ./... && go test -race -count=1 ./...`
-  - `tests/verify_v2_phase2.py`, `tests/verify_v2_phase2_profiles.py`, `tests/verify_v2_decoupled.py`, `tests/verify_v2_thing_model.py`, `tests/verify_v2_crud.py`, and `tests/verify_acceptance.py`.
+| Document | Audience |
+| :--- | :--- |
+| **[docs/USAGE.md](docs/USAGE.md)** | First-time operators: install, configure, register devices, send telemetry, verify storage |
+| [docs/deployment-and-operations-guide.md](docs/deployment-and-operations-guide.md) | Production deploy, HA, backup, certificates, acceptance checks |
+| [docs/stress-test-and-capacity-report.md](docs/stress-test-and-capacity-report.md) | Measured capacity on 1C2G and 4C8G hosts |
+| [deploy/profiles/README.md](deploy/profiles/README.md) | Minimal Standalone defaults, TimescaleDB, 4C8G, Nginx HA, 1C2G presets |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting and production hardening |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local checks and pull-request expectations |
 
 ---
 
 ## Project Layout
 
 ```text
-cmd/
-  iot-hub/         Main service binary entrypoint
-  iot-bench/       Pure Go load & benchmark CLI
-internal/
-  admin/           REST API, auth/CSRF middleware, and embedded Web Console (static/)
-  cluster/         PostgreSQL LISTEN/NOTIFY multi-instance event bus
-  codec/           17-protocol payload decoders & cloud adapters
-  config/          Environment configuration loader & validation
-  migrations/      Numbered SQL migrations (001–013)
-  model/           Shared domain models
-  pipeline/        Sharded Ingester & transactional OutboxDispatcher
-  security/        TLS/PQC, local KMS, and secret management
-  sink/            Local PG wide store & 9 external forwarding sinks + SSRF guard
-  source/          Embedded/external MQTT, HTTP/HTTPS, TCP/UDP, JT/T 808, NTRIP, Business ACK
-  store/           PostgreSQL repository, cache, and dynamic schema/column promotion
-deploy/            Dockerfile-companion Compose stack, profiles, and ops scripts
-docs/              Deployment & Operations Guide and Stress Test Report
-tests/             Python end-to-end verification suites
+cmd/iot-hub/          Service entrypoint
+cmd/iot-bench/        Load generator
+internal/admin/       REST API and embedded Web console
+internal/codec/       Protocol decoders
+internal/config/      Environment configuration
+internal/pipeline/    Ingester and Outbox dispatcher
+internal/sink/        Local PostgreSQL store and 9 external sinks
+internal/source/      MQTT, HTTP, TCP, UDP, JT/T 808, NTRIP listeners
+internal/store/       Metadata, cache, schema helpers
+deploy/               Compose stack, profiles, ops scripts
+docs/                 Usage, deployment, and benchmark docs
+tests/                Python end-to-end suites
 ```
+
+---
+
+## Roadmap
+
+These items are **not** native capabilities of the current binary:
+
+- Direct OPC UA or Modbus polling inside `iot-hub`. Today those field protocols reach the hub as MQTT JSON from an edge gateway.
+- A production Quantum KMS / HSM backend. `IOT_KMS_PROVIDER=quantum` is a crypto-agility stub; use `local` unless you are extending the provider.
+- Built-in Grafana dashboards or a visual rule-chain designer. Downstream tools should read PostgreSQL views, the read-only API, or a sink.
 
 ---
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+IoT Conduit is released under the [MIT License](LICENSE).
 
-> **Optional Third-Party Components**: The core stack (`iot-hub`, `postgres:16.8-alpine`, `mochi-mqtt`) uses permissive open-source licenses. Optional TimescaleDB compression/retention policies are governed by the Timescale License (TSL, private self-hosted deployments only). Optional `deploy/profiles/edge-neuronex.yml` references `emqx/neuronex:3.5.1` (EMQ commercial license, 30-tag free tier).
+Optional components keep their own licenses: TimescaleDB compression and retention policies are Timescale License (TSL) features for private self-hosted use, and `deploy/profiles/edge-neuronex.yml` references a commercially licensed edge gateway with a limited free tier.
 
-## Security & Contributing
+---
 
-- Please read [SECURITY.md](SECURITY.md) before reporting vulnerabilities or deploying to production.
-- Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Security and Contributing
+
+- Read [SECURITY.md](SECURITY.md) before reporting a vulnerability or deploying to production.
+- Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Keep documentation, UI copy, and examples in English, and never commit `.env` files, private keys, or real device secrets.

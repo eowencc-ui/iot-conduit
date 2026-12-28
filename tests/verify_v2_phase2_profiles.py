@@ -2,11 +2,11 @@
 """
 IoT-Hub Phase 2 (v2.2.1) Optional Profiles Live E2E Verification Suite
 
-Spins up fully ISOLATED transient Docker Compose stacks (never touches /opt/iot-hub
-or /opt/iot-hub-p2 volumes/containers, uses unique project names, dynamically allocated
+Spins up fully ISOLATED transient Docker Compose stacks (never touches an existing
+host install's volumes or containers, uses unique project names, dynamically allocated
 ephemeral host ports, and cryptographically random runtime secrets):
 
-  1. --profile timescaledb (project: iothub-p2-tsdb-<uid>, dynamic localhost ports):
+  1. --profile timescaledb (project: iot-conduit-test-tsdb-<uid>, dynamic localhost ports):
      - Runs iot-hub:v2.2.1 against timescale/timescaledb:2.18.2-pg16
        (IOT_TIMESCALE_ENABLED=true, chunk=1 day, compress_after=1 day, retention=30d).
      - Verifies /api/v1/admin/overview timescale fields (available, enabled, version, license_notice).
@@ -17,7 +17,7 @@ ephemeral host ports, and cryptographically random runtime secrets):
        verifies PromoteColumn (ALTER TABLE ADD COLUMN) + ingest on compressed hypertable,
        and verifies TSDB-6 actual retention chunk drop via CALL run_job(<policy_retention>).
 
-  2. --profile cluster (project: iothub-p2-cluster-<uid>, dynamic localhost ports):
+  2. --profile cluster (project: iot-conduit-test-cluster-<uid>, dynamic localhost ports):
      - Runs 2 replicas (iot-hub-1 + iot-hub-2) behind MIT NanoMQ 0.22.8 ($share/iot-hub/#)
        sharing PostgreSQL 16.8 + PG LISTEN/NOTIFY cluster event bus.
      - Verifies both replicas subscribe to $share/iot-hub/# through NanoMQ HTTP Auth/ACL.
@@ -37,7 +37,7 @@ ephemeral host ports, and cryptographically random runtime secrets):
        recovery, CL-5f poison-pill DLQ bisection + GET/replay/DELETE API, CL-5g read-only :ro
        spool in always mode + non-zero disk watermark), and CL-6 2,000-msg burst stress.
 
-  3. --profile ha-failover (project: iothub-p2-ha-<uid>, shipped compose + dynamic ports):
+  3. --profile ha-failover (project: iot-conduit-test-ha-<uid>, shipped compose + dynamic ports):
      - Drives the literal shipped deploy/docker-compose.yml + deploy/profiles/multi-instance.yml
        + deploy/profiles/nginx-ha.yml (nginx:1.27.5-alpine + nginx-ha.conf.example) via a thin
        isolated port/volume override YAML + .env so HA-2 boot order & nginx config are tested directly.
@@ -432,10 +432,10 @@ def mqtt_disconnect(sock):
 def run_timescaledb_profile(app_image, tsdb_image, keep_on_fail=False):
     log("=== PROFILE 1: TimescaleDB 2.18.2 Hypertable, Compression & Retention ===")
     run_uid = secrets.token_hex(3)
-    project = f"iothub-p2-tsdb-{run_uid}"
-    net_name = f"iothub-p2-tsdb-{run_uid}-net"
-    pg_container = f"iothub-p2-tsdb-{run_uid}-pg"
-    hub_container = f"iothub-p2-tsdb-{run_uid}-hub"
+    project = f"iot-conduit-test-tsdb-{run_uid}"
+    net_name = f"iot-conduit-test-tsdb-{run_uid}-net"
+    pg_container = f"iot-conduit-test-tsdb-{run_uid}-pg"
+    hub_container = f"iot-conduit-test-tsdb-{run_uid}-hub"
     tsdb_admin_port, tsdb_http_port = alloc_free_ports(2)
     admin_url = f"http://127.0.0.1:{tsdb_admin_port}"
     http_url = f"http://127.0.0.1:{tsdb_http_port}"
@@ -451,7 +451,7 @@ def run_timescaledb_profile(app_image, tsdb_image, keep_on_fail=False):
     admin_token = secrets.token_hex(24)
     readonly_token = secrets.token_hex(24)
 
-    tmp_dir = tempfile.mkdtemp(prefix="iothub-p2-tsdb-")
+    tmp_dir = tempfile.mkdtemp(prefix="iot-conduit-test-tsdb-")
     compose_path = os.path.join(tmp_dir, "docker-compose.yml")
     compose_yaml = f"""
 services:
@@ -1018,12 +1018,12 @@ def run_cluster_profile(
 ):
     log("=== PROFILE 2: 2-Replica Multi-Instance + MIT NanoMQ 0.22.8 ($share) + PG LISTEN/NOTIFY ===")
     run_uid = secrets.token_hex(3)
-    project = f"iothub-p2-cluster-{run_uid}"
-    net_name = f"iothub-p2-cluster-{run_uid}-net"
-    pg_container = f"iothub-p2-cluster-{run_uid}-pg"
-    nmq_container = f"iothub-p2-cluster-{run_uid}-nanomq"
-    hub1_container = f"iothub-p2-cluster-{run_uid}-hub1"
-    hub2_container = f"iothub-p2-cluster-{run_uid}-hub2"
+    project = f"iot-conduit-test-cluster-{run_uid}"
+    net_name = f"iot-conduit-test-cluster-{run_uid}-net"
+    pg_container = f"iot-conduit-test-cluster-{run_uid}-pg"
+    nmq_container = f"iot-conduit-test-cluster-{run_uid}-nanomq"
+    hub1_container = f"iot-conduit-test-cluster-{run_uid}-hub1"
+    hub2_container = f"iot-conduit-test-cluster-{run_uid}-hub2"
 
     (
         nmq_port,
@@ -1054,7 +1054,7 @@ def run_cluster_profile(
     ingest_user = "iothub_ingest"
     ingest_pass = secrets.token_hex(20)
 
-    tmp_dir = tempfile.mkdtemp(prefix="iothub-p2-cluster-")
+    tmp_dir = tempfile.mkdtemp(prefix="iot-conduit-test-cluster-")
     hub1_spool_dir = os.path.join(tmp_dir, "hub1-spool")
     hub1_ro_spool_dir = os.path.join(tmp_dir, "hub1-spool-ro")
     hub2_spool_dir = os.path.join(tmp_dir, "hub2-spool")
@@ -2794,14 +2794,14 @@ def run_ha_failover_profile(
 ):
     log("=== PROFILE 3: Shipped Compose Nginx HA + MIT NanoMQ 0.22.8 Failover Drills + Stage 2 Business ACK ===")
     run_uid = secrets.token_hex(3)
-    project = f"iothub-p2-ha-{run_uid}"
-    net_name = f"iothub-p2-ha-{run_uid}-net"
-    db_net_name = f"iothub-p2-ha-{run_uid}-db-net"
-    pg_container = f"iothub-p2-ha-{run_uid}-pg"
-    nmq_container = f"iothub-p2-ha-{run_uid}-nanomq"
-    hub1_container = f"iothub-p2-ha-{run_uid}-hub1"
-    hub2_container = f"iothub-p2-ha-{run_uid}-hub2"
-    nginx_container = f"iothub-p2-ha-{run_uid}-nginx"
+    project = f"iot-conduit-test-ha-{run_uid}"
+    net_name = f"iot-conduit-test-ha-{run_uid}-net"
+    db_net_name = f"iot-conduit-test-ha-{run_uid}-db-net"
+    pg_container = f"iot-conduit-test-ha-{run_uid}-pg"
+    nmq_container = f"iot-conduit-test-ha-{run_uid}-nanomq"
+    hub1_container = f"iot-conduit-test-ha-{run_uid}-hub1"
+    hub2_container = f"iot-conduit-test-ha-{run_uid}-hub2"
+    nginx_container = f"iot-conduit-test-ha-{run_uid}-nginx"
 
     (
         pg_port,
@@ -2851,7 +2851,7 @@ def run_ha_failover_profile(
     ingest_user = "iothub_ingest"
     ingest_pass = secrets.token_hex(20)
 
-    tmp_dir = tempfile.mkdtemp(prefix="iothub-p2-ha-")
+    tmp_dir = tempfile.mkdtemp(prefix="iot-conduit-test-ha-")
     hub1_spool_dir = os.path.join(tmp_dir, "hub1-spool")
     hub2_spool_dir = os.path.join(tmp_dir, "hub2-spool")
     certs_dir = os.path.join(tmp_dir, "certs")

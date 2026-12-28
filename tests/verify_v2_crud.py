@@ -10,19 +10,23 @@ Covers:
   - CRUD-3: Sink edit & test-raw with sink_id preserving masked "***" secrets, forwarding-rule
             edit (update_sink), direct route edit, and routes batch delete.
 
-Dynamically reads /opt/iot-hub/deploy/.env; never hardcodes or prints secrets/tokens.
+Dynamically reads deploy/.env from the repository (or IOT_ENV_FILE); never hardcodes or prints secrets/tokens.
 """
 
 import argparse
 import datetime
 import json
+import os
 import subprocess
 import time
 import urllib.error
 import urllib.request
 
 
-DEFAULT_ENV_FILE = "/opt/iot-hub/deploy/.env"
+DEFAULT_ENV_FILE = os.environ.get(
+    "IOT_ENV_FILE",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "deploy", ".env")),
+)
 
 
 def log(msg):

@@ -1,6 +1,8 @@
 # IoT Conduit v2.2.1 Stress Test and Capacity Evaluation Report
 
-> **Applicable Version**: `iot-hub:v2.2.1` (`git_commit: 8cf1358`, branch `v2.2-phase2`)
+> **Applicable Version**: `iot-hub:v2.2.1` (`git_commit: 8cf1358`, measured on a 4 vCPU / 8 GiB host)
+>
+> **Default install note**: The repository Quick Start is now **Minimal Standalone** (`iot-hub` + plain PostgreSQL 16, sized for 2C4G). The 4C8G numbers below remain valid reference measurements for the high-capacity preset in `deploy/profiles/high-capacity-4c8g.env.example`, optionally with TimescaleDB.
 >
 > **Core Component Naming**: The project is branded **IoT Conduit**, with `iot-hub` as the core Go binary, Docker service, and image name (`iot-hub:v2.2.1`).
 >
@@ -14,7 +16,7 @@
 
 ## Chapter 1: Production Golden Stack Configuration (4C8G Golden Stack)
 
-After four rounds of architectural evolution and full-chain limit testing, the optimal production configuration for a single **4 vCPU / 8 GiB RAM** host is finalized and validated as follows (codified in `deploy/docker-compose.yml` and `deploy/.env.example`):
+After four rounds of architectural evolution and full-chain limit testing, the measured high-capacity configuration for a single **4 vCPU / 8 GiB RAM** host is validated as follows. Those limits now live in `deploy/profiles/high-capacity-4c8g.env.example`. The default `deploy/.env.example` is the smaller Minimal Standalone preset.
 
 | Component / Layer | Finalized Production Parameters | Engineering Rationale and Effect |
 | :--- | :--- | :--- |
@@ -137,7 +139,7 @@ Five Round 3 test suites against `emqx/nanomq:0.22.8` (MIT) with `http_auth` web
 | **Online Devices** | **Steady 2,000 (0 err) / Limit 3,000** | **30,000 ~ 50,000** typical devices online (based on ~0.23 MiB/conn split across 2 nodes) |
 | **Persisted Throughput** | **Steady 21,000 ~ 23,800 pts/s** (strong consistency, 0 drops) | **Strong consistency 70,000 ~ 100,000 pts/s**; **Peak 120,000 ~ 150,000 pts/s** (batched writes + async WAL tuning) |
 | **History Retention** | ~**100M ~ 300M points** (bounded by 40 GiB OS disk, ~72% TSDB compression savings) | **10B ~ 22B points** (based on measured TSDB compression ratio and `1~2 TB NVMe SSD` with `IOT_TIMESCALE_COMPRESS_AFTER` and `RETENTION_DAYS`) |
-| **Follow-Up Engineering** | 1. After 24~48h without rollback needs, clean legacy `iothub-p2_pg_data` volume to reclaim ~1.6 GB;<br>2. Optional: cache `/api/v1/healthz` DB ping for 1~2s to prevent spurious alerts during 23k+ pps spikes. | 1. Front with L4 load balancer (SLB/HAProxy/Keepalived) for long-lived connections and `:8883/:8443`;<br>2. Use local/JWT/cached auth and expanded `ip_local_port_range` for any external broker. |
+| **Follow-Up Engineering** | 1. After a successful upgrade window, remove any leftover unused database volume from the previous install;<br>2. Optional: cache `/api/v1/healthz` DB ping for 1~2s to prevent spurious alerts during 23k+ pps spikes. | 1. Front with L4 load balancer (SLB/HAProxy/Keepalived) for long-lived connections and `:8883/:8443`;<br>2. Use local/JWT/cached auth and expanded `ip_local_port_range` for any external broker. |
 
 ---
 
@@ -151,7 +153,7 @@ To evaluate `iot-hub:v2.2.1` throughput boundaries, memory headroom, and databas
 | :--- | :--- | :--- |
 | **CPU Pinning** | Server shares `cpuset="3"` (`iot-hub` + DB on 1 core)<br>Load generator pinned to `cpuset="0,1,2"` | Models real 1 vCPU contention between gateway and database while isolating load generation onto cores `0-2`. |
 | **Container Memory & SHM** | `iot-hub`: `mem_limit=640m` (`671,088,640 B`), `GOMEMLIMIT=520MiB`<br>DB: `mem_limit=896m` (`939,524,096 B`), `shm_size=128m` | Combined limit `640m + 896m = 1,536 MiB`, reserving ~`512 MiB` for kernel and OS overhead on a 2 GiB host. |
-| **Database GUC Budget** | `shared_buffers=256MB`, `work_mem=4MB`<br>`effective_cache_size=640MB`, `max_wal_size=512MB`<br>`max_connections=60` | Prevents default 4C8G sizing (`768MB` buffer + `2560m` limit) from causing OOM or disk thrashing on 2 GiB RAM. |
+| **Database GUC Budget** | `shared_buffers=256MB`, `work_mem=4MB`<br>`effective_cache_size=640MB`, `max_wal_size=512MB`<br>`max_connections=60` | Prevents high-capacity 4C8G sizing (`768MB` buffer + `2560m` limit) from causing OOM or disk thrashing on 2 GiB RAM. |
 | **Identical Pipeline Settings** | `IOT_MQTT_MODE=embedded`, `storage_mode=decoupled`<br>`IOT_INGEST_WORKERS=2`, `IOT_BATCH_SIZE=200`<br>`IOT_FLUSH_INTERVAL=100ms`, `IOT_PG_MAX_CONNS=12`<br>`IOT_INGEST_QUEUE_SIZE=4096`, `IOT_OUTBOX_WORKERS_PER_SINK=1` | Kept identical across all three stacks (`cluster_sync_enabled=true` during test to capture full pool overhead; standalone template defaults to `IOT_CLUSTER_SYNC_ENABLED=false`). |
 | **Stacks & Scenarios** | **`P1-PG`**: `iot-hub:v2.1.0` + `postgres:16.8-alpine`<br>**`P2-PG`**: `iot-hub:v2.2.1` + `postgres:16.8-alpine`<br>**`P2-TSDB`**: `iot-hub:v2.2.1` + `timescale/timescaledb:2.18.2-pg16` | Sequential runs: **S1** (500 MQTT @ 1s, 20s), **S2** (1,000 MQTT @ 1s, 20s), **S3** (1,000 MQTT @ 200ms, 15s), and **S4** (500 MQTT @ 500ms + 20 HTTPx10 mixed, 15s). |
 

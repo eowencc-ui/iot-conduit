@@ -8,7 +8,8 @@
 #     balanced behind Nginx L4/L7 HA (:1883/:8883/:8083/:8088/:8090/:8443/:9001/:9002/:6207/:2101).
 #   - Both replicas share PostgreSQL (backend-db-net) and synchronize cache/sinks/kicks/sessions/TLS in
 #     real time via PostgreSQL LISTEN/NOTIFY (channel: iothub_cluster_events).
-#   - Both replicas enforce GOMEMLIMIT (default 1700MiB under 2g limit) to eliminate MQTT connection OOM.
+#   - Apply profiles/high-capacity-4c8g.env.example before enabling HA so each replica has enough memory.
+#   - Both replicas honor IOT_HUB_MEM_LIMIT / IOT_HUB_GOMEMLIMIT from .env.
 
 services:
   iot-hub:
