@@ -8,9 +8,9 @@ IoT Conduit (runtime binary and Docker service: `iot-hub`, version `v2.2.1`) is 
 [![Go Version](https://img.shields.io/github/go-mod/go-version/eowencc-ui/iot-conduit)](go.mod)
 [![Release](https://img.shields.io/badge/release-v2.2.1-0A7BBB)](internal/version/version.go)
 
-![IoT Conduit operations console overview with live ingest, local PostgreSQL persistence, and webhook forwarding counters](docs/images/console-overview.png)
+![IoT Conduit English operations console walkthrough: overview dashboard, device inventory, forwarding rules, wide-table query, and device shadow](docs/images/demo.gif)
 
-*Operations console after a local demo run: gateway ingest, local wide-table storage, and Outbox delivery are visible on one screen.*
+*Live English console from a seeded local demo: overview counters, device inventory, forwarding rules, wide-table query, and the device shadow.*
 
 **Start here:** [Usage Guide](docs/USAGE.md) · [Quick Start](#quick-start) · [Deployment Guide](docs/deployment-and-operations-guide.md) · [Benchmarks](docs/stress-test-and-capacity-report.md)
 
@@ -257,7 +257,23 @@ cd deploy
 ENV_EXAMPLE=profiles/low-spec-1c2g.env.example bash scripts/install.sh
 ```
 
-### Option D: Build the Go binary from source
+### Option D: Download a pre-built release binary
+
+GitHub Releases publish `iot-hub` archives for Linux (`amd64`, `arm64`), macOS (`arm64`, `amd64`), and Windows (`amd64`), plus `SHA256SUMS.txt`. Tagged `v*` builds are produced by [`.github/workflows/release.yml`](.github/workflows/release.yml). The same workflow can be run with **workflow_dispatch** and an existing tag such as `v2.2.1` to attach binaries to that release.
+
+```bash
+# Linux amd64 example; pick the archive that matches your OS and CPU
+curl -fsSLO https://github.com/eowencc-ui/iot-conduit/releases/download/v2.2.1/iot-hub_v2.2.1_linux_amd64.tar.gz
+curl -fsSLO https://github.com/eowencc-ui/iot-conduit/releases/download/v2.2.1/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf iot-hub_v2.2.1_linux_amd64.tar.gz
+# PostgreSQL 16 must already be reachable; then start the binary
+./iot-hub
+```
+
+On macOS use the matching `darwin_arm64` or `darwin_amd64` tarball. On Windows download `iot-hub_v2.2.1_windows_amd64.zip`, extract `iot-hub.exe`, and run it from PowerShell. Docker and `install.sh` remain the recommended path when you also want the default PostgreSQL container.
+
+### Option E: Build the Go binary from source
 
 ```bash
 # PostgreSQL 16 must already be reachable
@@ -303,6 +319,10 @@ The console is embedded in the binary and works offline.
 | Devices | Register devices, issue claim tokens, open onboarding plans, inspect shadows |
 | Forwarding | Create the nine external sink types and inspect Outbox delivery |
 | Operations | Simulate an uplink, query wide tables, review audit logs |
+
+![Operations console overview with live ingest, local PostgreSQL persistence, and webhook forwarding counters](docs/images/console-overview.png)
+
+*Overview after a local demo run: gateway ingest, local wide-table storage, and Outbox delivery on one screen.*
 
 ![Device inventory with groups, protocols, and online state](docs/images/console-devices.png)
 
