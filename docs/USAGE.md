@@ -34,6 +34,12 @@ For production topology, HA, backup, and certificate rotation, continue with the
 - `openssl` and `curl`
 - 2 vCPU / 4 GiB RAM for the default Minimal Standalone stack; 2 GiB hosts should use the 1C2G preset
 
+### Pre-built binary path
+
+- A GitHub Release archive for your OS and CPU (`linux/amd64`, `linux/arm64`, `darwin/arm64`, `darwin/amd64`, or `windows/amd64`)
+- PostgreSQL 16 reachable from the process
+- Optional: `sha256sum` or `shasum -a 256` to verify `SHA256SUMS.txt`
+
 ### Source path
 
 - Go 1.24.0 or newer (`go.mod` declares `go 1.24.0`)
@@ -177,7 +183,22 @@ Read the generated admin credentials from `deploy/.env`. Do not commit that file
 grep -E '^IOT_ADMIN_USER=|^IOT_ADMIN_PASSWORD=|^IOT_ADMIN_API_TOKEN=|^IOT_READONLY_API_TOKEN=' deploy/.env
 ```
 
-### 2.2 Build and run the single binary
+### 2.2 Download a pre-built release binary
+
+Tagged releases publish static `iot-hub` binaries (`CGO_ENABLED=0`) as `.tar.gz` archives on Linux and macOS and a `.zip` archive on Windows, together with `SHA256SUMS.txt`. The [Release binaries workflow](../.github/workflows/release.yml) runs on `v*` tags and can also be started with **workflow_dispatch** plus an existing tag such as `v2.2.1`.
+
+```bash
+curl -fsSLO https://github.com/eowencc-ui/iot-conduit/releases/download/v2.2.1/iot-hub_v2.2.1_linux_amd64.tar.gz
+curl -fsSLO https://github.com/eowencc-ui/iot-conduit/releases/download/v2.2.1/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf iot-hub_v2.2.1_linux_amd64.tar.gz
+```
+
+Use `iot-hub_v2.2.1_darwin_arm64.tar.gz` or `iot-hub_v2.2.1_darwin_amd64.tar.gz` on macOS. On Windows, download `iot-hub_v2.2.1_windows_amd64.zip` and extract `iot-hub.exe`.
+
+The binary still needs PostgreSQL 16 and the same environment variables as a source run. Docker Compose remains the default when you want `iot-hub` and PostgreSQL started together. Phase 1 Minimal Standalone is still `iot-hub` plus plain PostgreSQL 16; TimescaleDB and HA stay opt-in.
+
+### 2.3 Build and run the single binary
 
 ```bash
 # Create a local database first
